@@ -1,143 +1,116 @@
-use serde_json::Value;
+use crate::opt::{Leaf, Opt, Scalar};
+use crate::style::{Assign, BoolStyle, Flag, ListStyle, Style};
+use crate::{Error, path};
 
-use crate::style::{Assign, BoolStyle, Flag, ListStyle, OptStyle};
-use crate::{Error, Spec, path};
+pub(crate) trait ToArgv<Context> {
+    type Output;
 
-/// An option resolved to its arguments. Options that emit nothing have no `Opt`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Opt {
-    path: String,
-    arguments: Vec<String>,
-    spread: bool,
+    fn append_to(&self, context: Context, argv: &mut Vec<String>) -> Result<Self::Output, Error>;
 }
 
-impl Spec {
-    /// Expands everything after the command: options, `extra`, the optional
-    /// separator, and positional arguments.
-    ///
-    /// Fails if the last emitted option is a spread list that would absorb the
-    /// argument after it.
-    pub fn arguments(&self, extra: &[String]) -> Result<Vec<String>, Error> {
-        let separator = self.separator && !self.args.is_empty();
-        self.check_spread(extra, separator)?;
+impl ToArgv<(&str, &Style)> for Opt {
+    // An emitting option reports whether it was a spread.
+    type Output = Option<bool>;
 
-        Ok(self
-            .options
-            .iter()
-            .flat_map(|option| &option.arguments)
-            .chain(extra)
-            .cloned()
-            .chain(separator.then(|| "--".to_owned()))
-            .chain(self.args.iter().cloned())
-            .collect())
-    }
-
-    fn check_spread(&self, extra: &[String], separator: bool) -> Result<(), Error> {
-        let Some(option) = self.options.last().filter(|option| option.spread) else {
-            return Ok(());
-        };
-        let absorbed = match extra.first() {
-            Some(next) => Some(next).filter(|next| !next.starts_with('-')),
-            None if separator => None,
-            None => self.args.first(),
-        };
-        match absorbed {
-            Some(next) => Err(Error::UnboundedSpread {
-                path: option.path.clone(),
-                next: next.clone(),
-            }),
-            None => Ok(()),
+    fn append_to(
+        &self,
+        (key, global): (&str, &Style),
+        argv: &mut Vec<String>,
+    ) -> Result<Self::Output, Error> {
+        let path = path::child("opts", key);
+        if matches!(key, "args" | "command") {
+            return Err(Error::MisplacedKey {
+                path,
+                key: key.to_owned(),
+            });
         }
-    }
-}
+        if key.is_empty() || key.starts_with('-') {
+            return Err(Error::InvalidOption {
+                path,
+                message: "option keys cannot be empty or start with `-`".to_owned(),
+            });
+        }
 
-impl Opt {
-    pub(crate) fn resolve(
-        path: String,
-        flag: &Flag,
-        value: &Value,
-        style: &OptStyle,
-    ) -> Result<Option<Self>, Error> {
-        let assign = |value: String| match style.assign {
-            Assign::Space => vec![flag.as_str().to_owned(), value],
-            Assign::Equals => vec![format!("{}={value}", flag.as_str())],
+        let (value, list, bool, assign, flag) = match self {
+            Self::Bare(value) => (value, None, None, None, None),
+            Self::Styled(opt) => (
+                &opt.value,
+                opt.list.as_ref(),
+                opt.bool,
+                opt.assign,
+                opt.flag.as_ref(),
+            ),
+        };
+        let derived;
+        let flag = match flag {
+            Some(flag) => flag,
+            None => {
+                derived = Flag::from_key(key).map_err(|error| Error::InvalidOption {
+                    path: path.clone(),
+                    message: error.to_string(),
+                })?;
+                &derived
+            }
+        };
+        let assign = assign.or(global.assign).unwrap_or_default();
+        let mut push_value = |value: String| match assign {
+            Assign::Space => {
+                argv.push(flag.as_str().to_owned());
+                argv.push(value);
+            }
+            Assign::Equals => argv.push(format!("{}={value}", flag.as_str())),
         };
 
-        let mut spread = false;
-        let arguments = match value {
-            Value::Null => return Ok(None),
-            Value::Bool(value) => match style.bool {
-                BoolStyle::Flag if *value => vec![flag.as_str().to_owned()],
+        match value {
+            Leaf::Null => return Ok(None),
+            Leaf::Scalar(Scalar::Bool(value)) => match bool.or(global.bool).unwrap_or_default() {
+                BoolStyle::Flag if *value => argv.push(flag.as_str().to_owned()),
                 BoolStyle::Flag => return Ok(None),
                 BoolStyle::Negate => {
                     let negated = flag.negated().ok_or_else(|| Error::InvalidOption {
-                        path: path.clone(),
+                        path,
                         message: format!(
                             "`negate` needs a flag starting with `--`, not `{}`",
                             flag.as_str()
                         ),
                     })?;
-                    vec![if *value {
+                    argv.push(if *value {
                         flag.as_str().to_owned()
                     } else {
                         negated
-                    }]
+                    });
                 }
-                BoolStyle::Value => assign(value.to_string()),
+                BoolStyle::Value => push_value(value.to_string()),
             },
-            Value::Array(values) if values.is_empty() => return Ok(None),
-            Value::Array(values) => {
-                let values = elements(&path, values)?;
-                match &style.list {
-                    ListStyle::Repeat => values.into_iter().flat_map(assign).collect(),
+            Leaf::List(values) if values.is_empty() => return Ok(None),
+            Leaf::List(values) => {
+                let values: Vec<_> = values.iter().map(ToString::to_string).collect();
+                match list.or(global.list.as_ref()).unwrap_or(&ListStyle::Repeat) {
+                    ListStyle::Repeat => values.into_iter().for_each(push_value),
                     ListStyle::Spread => {
-                        spread = true;
-                        std::iter::once(flag.as_str().to_owned())
-                            .chain(values)
-                            .collect()
+                        argv.push(flag.as_str().to_owned());
+                        argv.extend(values);
+                        return Ok(Some(true));
                     }
-                    ListStyle::Join(separator) => assign(join(&path, &values, separator)?),
+                    ListStyle::Join(separator) => {
+                        if let Some(index) =
+                            values.iter().position(|value| value.contains(separator))
+                        {
+                            let path = match self {
+                                Self::Bare(_) => path,
+                                Self::Styled(_) => path::child(&path, "value"),
+                            };
+                            return Err(Error::JoinCollision {
+                                path: path::index(&path, index),
+                                separator: separator.to_owned(),
+                            });
+                        }
+                        push_value(values.join(separator));
+                    }
                 }
             }
-            Value::String(_) | Value::Number(_) | Value::Object(_) => {
-                assign(scalar(value).map_err(|message| Error::invalid(path.clone(), message))?)
-            }
-        };
-        Ok(Some(Self {
-            path,
-            arguments,
-            spread,
-        }))
-    }
-}
-
-fn elements(path: &str, values: &[Value]) -> Result<Vec<String>, Error> {
-    values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            scalar(value).map_err(|message| Error::invalid(path::index(path, index), message))
-        })
-        .collect()
-}
-
-fn join(path: &str, values: &[String], separator: &str) -> Result<String, Error> {
-    match values.iter().position(|value| value.contains(separator)) {
-        Some(index) => Err(Error::JoinCollision {
-            path: path::index(path, index),
-            separator: separator.to_owned(),
-        }),
-        None => Ok(values.join(separator)),
-    }
-}
-
-pub(crate) fn scalar(value: &Value) -> Result<String, &'static str> {
-    match value {
-        Value::String(value) => Ok(value.clone()),
-        Value::Number(value) => Ok(value.to_string()),
-        Value::Bool(value) => Ok(value.to_string()),
-        Value::Null => Err("null is not an argument value"),
-        Value::Array(_) => Err("nested arrays are not supported"),
-        Value::Object(_) => Err("tables are not supported"),
+            Leaf::Scalar(value) => push_value(value.to_string()),
+        }
+        Ok(Some(false))
     }
 }

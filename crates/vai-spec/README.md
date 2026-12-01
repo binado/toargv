@@ -3,8 +3,8 @@
 `vai-spec` is the pure library behind
 [`vai`](https://crates.io/crates/vai). It provides:
 
-- a validated command specification built from a `serde_json::Value`; and
-- its expansion into an ordered argument vector.
+- a `Cmd` command specification built from a `serde_json::Value`
+- expansion into an ordered argument vector with `Cmd::to_argv`
 
 The crate performs no filesystem access and does not spawn processes. See the
 [`vai` repository](https://github.com/binado/vai) for the file format and

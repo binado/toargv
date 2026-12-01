@@ -1,12 +1,6 @@
-use std::collections::HashMap;
-
-use serde::de::{DeserializeOwned, Error as _};
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
-use serde_json::{Map, Value};
 use thiserror::Error as ThisError;
-
-use crate::spec::{check_keys, table};
-use crate::{Error, path};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -79,96 +73,14 @@ impl Flag {
     }
 }
 
-/// The style of one option, with file-wide defaults already applied.
-#[derive(Debug)]
-pub(crate) struct OptStyle {
-    pub(crate) list: ListStyle,
-    pub(crate) bool: BoolStyle,
-    pub(crate) assign: Assign,
-    pub(crate) flag: Option<Flag>,
-}
-
-#[derive(Debug, Default)]
-struct Overrides {
-    list: Option<ListStyle>,
-    bool: Option<BoolStyle>,
-    assign: Option<Assign>,
-    flag: Option<Flag>,
-}
-
-/// The parsed `style` table.
-#[derive(Debug, Default)]
+/// File-wide defaults for option expansion.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Style {
-    list: ListStyle,
-    bool: BoolStyle,
-    assign: Assign,
-    pub(crate) separator: bool,
-    overrides: HashMap<String, Overrides>,
-}
-
-impl Style {
-    pub(crate) fn parse(value: Option<&Value>) -> Result<Self, Error> {
-        const KEYS: &[&str] = &["list", "bool", "assign", "separator", "opts"];
-
-        let Some(style) = table(value, "style")? else {
-            return Ok(Self::default());
-        };
-        check_keys(style, "style", KEYS)?;
-
-        let mut overrides = HashMap::new();
-        if let Some(opts) = table(style.get("opts"), "style.opts")? {
-            for (key, value) in opts {
-                let path = path::child("style.opts", key);
-                if let Some(option) = table(Some(value), &path)? {
-                    overrides.insert(key.clone(), Overrides::parse(option, &path)?);
-                }
-            }
-        }
-
-        Ok(Self {
-            list: field(style, "style", "list")?.unwrap_or_default(),
-            bool: field(style, "style", "bool")?.unwrap_or_default(),
-            assign: field(style, "style", "assign")?.unwrap_or_default(),
-            separator: field(style, "style", "separator")?.unwrap_or_default(),
-            overrides,
-        })
-    }
-
-    pub(crate) fn resolve(&self, key: &str) -> OptStyle {
-        let default = Overrides::default();
-        let option = self.overrides.get(key).unwrap_or(&default);
-        OptStyle {
-            list: option.list.clone().unwrap_or_else(|| self.list.clone()),
-            bool: option.bool.unwrap_or(self.bool),
-            assign: option.assign.unwrap_or(self.assign),
-            flag: option.flag.clone(),
-        }
-    }
-}
-
-impl Overrides {
-    fn parse(option: &Map<String, Value>, path: &str) -> Result<Self, Error> {
-        check_keys(option, path, &["list", "bool", "assign", "flag"])?;
-        Ok(Self {
-            list: field(option, path, "list")?,
-            bool: field(option, path, "bool")?,
-            assign: field(option, path, "assign")?,
-            flag: field(option, path, "flag")?,
-        })
-    }
-}
-
-/// Deserializes one field, so that a failure carries the field's own path.
-/// Missing and null fields are unset.
-fn field<T: DeserializeOwned>(
-    table: &Map<String, Value>,
-    path: &str,
-    key: &str,
-) -> Result<Option<T>, Error> {
-    table.get(key).map_or(Ok(None), |value| {
-        Option::<T>::deserialize(value)
-            .map_err(|error| Error::invalid(path::child(path, key), error.to_string()))
-    })
+    pub(crate) list: Option<ListStyle>,
+    pub(crate) bool: Option<BoolStyle>,
+    pub(crate) assign: Option<Assign>,
+    pub(crate) separator: Option<bool>,
 }
 
 fn nonempty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {

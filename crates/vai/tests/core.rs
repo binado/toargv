@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use tempfile::tempdir;
-use vai::{Error, Format, load_config, load_spec, render_shell};
+use vai::{Error, Format, load_cmd, load_config, render_shell};
 
 fn shell(arguments: &[&str]) -> String {
     let owned: Vec<String> = arguments.iter().map(|value| value.to_string()).collect();
@@ -15,10 +15,10 @@ fn loads_a_spec() {
     let path = directory.path().join("config.toml");
     fs::write(&path, "command = [\"p\"]\n[opts]\nwhen = 2026-08-13\n").unwrap();
 
-    let spec = load_spec(&path, None).unwrap();
+    let cmd = load_cmd(&path, None).unwrap();
 
-    assert_eq!(spec.command(), ["p"]);
-    assert_eq!(spec.arguments(&[]).unwrap(), ["--when", "2026-08-13"]);
+    assert_eq!(cmd.command(), ["p"]);
+    assert_eq!(cmd.arguments(&[]).unwrap(), ["--when", "2026-08-13"]);
 }
 
 #[test]
@@ -31,7 +31,7 @@ fn preserves_key_order_in_both_formats() {
 
     for path in [toml_path, json_path] {
         assert_eq!(
-            load_spec(&path, None).unwrap().arguments(&[]).unwrap(),
+            load_cmd(&path, None).unwrap().arguments(&[]).unwrap(),
             ["--zeta", "1", "--alpha", "2", "--mid", "3"]
         );
     }

@@ -57,14 +57,11 @@ command = [\"external-cli\", \"build\"]
 args = [\"in.txt\", \"out.txt\"]
 
 [opts]
-versions = [1, 2, 3]
+versions = { value = [1, 2, 3], list = { join = \",\" } }
 verbose = true
 
 [style]
 separator = true
-
-[style.opts]
-versions = { list = { join = \",\" } }
 ";
 
 const OPTS: &str = "args = [\"two words\"]\n[opts]\nname = \"a b\"\n";
@@ -114,14 +111,14 @@ fn extra_goes_before_the_separator_and_is_not_consumed() {
 
 #[test]
 fn invalid_specs_report_the_path() {
-    let (_directory, config) = fixture("[opts]\nversions = [1, {}]\n");
+    let (_directory, config) = fixture("[opts]\nversions = { value = [1, {}] }\n");
 
     for arguments in [
         vec![&*config],
         vec![&*config, "--check"],
         vec![&*config, "--exec"],
     ] {
-        assert_failure(vai(&arguments), 1, "opts.versions[1]");
+        assert_failure(vai(&arguments), 1, "opts.versions.value[1]");
     }
 }
 
@@ -133,6 +130,21 @@ fn check_is_silent_and_validates_extra() {
     assert_stdout(vai(&[&config, "--check"]), "");
     assert_stdout(vai(&[&config, "--check", "--", "-v"]), "");
     assert_failure(vai(&[&config, "--check", "--", "extra"]), 1, "`opts.xx`");
+}
+
+#[test]
+fn check_rejects_expansion_errors() {
+    for (config, path) in [
+        ("command = []", "command"),
+        ("[opts]\n\"two words\" = 1", "opts.\"two words\""),
+        (
+            "[opts]\nversions = { value = [1, '2,3'], list = { join = ',' } }",
+            "opts.versions.value[1]",
+        ),
+    ] {
+        let (_directory, path_to_config) = fixture(config);
+        assert_failure(vai(&[&path_to_config, "--check"]), 1, path);
+    }
 }
 
 #[test]
@@ -243,8 +255,11 @@ fn reads_standard_input() {
         "--name 'a b' 'two words'\n",
     );
     assert_stdout(
-        vai_stdin(&["-", "--format", "json"], r#"{"opts":{"zz":1,"aa":2}}"#),
-        "--zz 1 --aa 2\n",
+        vai_stdin(
+            &["-", "--format", "json"],
+            r#"{"style":{"assign":"equals"},"opts":{"zz":{"value":1},"aa":{"value":2,"assign":"space"}}}"#,
+        ),
+        "'--zz=1' --aa 2\n",
     );
     assert_failure(vai(&["-"]), 1, "--format");
 }

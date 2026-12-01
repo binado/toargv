@@ -13,14 +13,11 @@ command = ["external-cli", "build"]
 args = ["in.txt", "out.txt"]
 
 [opts]
-versions = [1, 2, 3]
+versions = { value = [1, 2, 3], list = { join = "," } }
 verbose = true
 
 [style]
 separator = true
-
-[style.opts]
-versions = { list = { join = "," } }
 ```
 
 Print the command, or run it:
@@ -45,8 +42,8 @@ cargo install --path crates/vai
 
 ## File format
 
-The top level accepts four keys, all optional. Any other key is an error, and
-so is an unknown key inside `style`.
+The top level accepts four optional keys. Unknown keys are errors at the top
+level, in `style`, and in styled options.
 
 | Key | Value |
 | --- | --- |
@@ -66,7 +63,7 @@ The output order is always:
 In TOML, `command` and `args` must come before the first table header.
 Otherwise they belong to that table: `opts.command` and `opts.args` are always
 errors. If the program has a real `--args` option, use another key with
-`flag = "--args"` in its style.
+`flag = "--args"` in the option's table.
 
 JSON null for a top-level or style key means unset.
 
@@ -81,7 +78,8 @@ and dashes are not converted. Keys cannot be empty or start with `-`.
 | Boolean | Depends on the `bool` style. |
 | Array of strings, numbers, and booleans | Depends on the `list` style. Booleans become `true` or `false`. |
 | Empty array or null | Nothing, under any style. |
-| Table, nested array, or null inside an array | Error. |
+| Table with a `value` field and optional style overrides | Expands `value` using the option's effective style. |
+| Nested option group, nested array, or null inside an array | Error. |
 
 TOML dates and times are strings. Non-finite TOML floats are errors.
 
@@ -90,8 +88,11 @@ values whose spelling matters: `version = "1.10"`.
 
 ### Style
 
-Keys in `[style]` apply to the whole file. Keys in `[style.opts.<name>]` apply to
-`opts.<name>` and take precedence.
+Keys in `[style]` set defaults for the whole file. A styled option puts
+overrides alongside its required `value` field. For example,
+`output = { value = "out.txt", assign = "equals" }` emits `--output=out.txt`.
+Omitted or JSON null overrides inherit the file defaults. In JSON, an option
+with `"value": null` is skipped, just like a bare null.
 
 | Key | Scope | Values (default first) |
 | --- | --- | --- |
@@ -118,7 +119,12 @@ Keys in `[style]` apply to the whole file. Keys in `[style.opts.<name>]` apply t
   `j = 4` still works when `negate` is set for the whole file.
 - A flag must start with `-`, cannot be `-` or `--`, and cannot contain `=`,
   whitespace, or NUL.
-- A `[style.opts.<name>]` entry is validated even if `opts.<name>` is absent.
+
+To migrate a `[style.opts.<name>]` table, move its overrides into the option
+under `[opts]` and put the original option value in `value`. For example, combine
+`output = "out.txt"` under `[opts]` and `assign = "equals"` under
+`[style.opts.output]` into `output = { value = "out.txt", assign = "equals" }`
+under `[opts]`. Remove the old style table.
 
 A spread has no visible end. If the last emitted option is a spread, the next
 token must be the `--` separator or an EXTRA argument starting with `-`. It is an

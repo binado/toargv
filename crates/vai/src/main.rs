@@ -3,7 +3,7 @@ use std::process::{self, ExitStatus};
 
 use clap::Parser;
 use vai::cli::{Cli, Mode};
-use vai::{command_prefix, execute, full_argv, load_spec, render_shell};
+use vai::{command_prefix, execute, full_argv, load_cmd, render_shell};
 
 fn main() {
     let cli = Cli::parse();
@@ -19,20 +19,20 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<Option<ExitStatus>, vai::Error> {
-    let spec = load_spec(&cli.config, cli.format)?;
-    let arguments = spec.arguments(&cli.extra)?;
+    let cmd = load_cmd(&cli.config, cli.format)?;
+    let arguments = cmd.arguments(&cli.extra)?;
 
     match cli.mode() {
         Mode::Check => Ok(None),
-        Mode::Print => print(&command_prefix(&spec, None)?, &arguments),
+        Mode::Print => print(&command_prefix(&cmd, None)?, &arguments),
         Mode::DryRun { program } => {
-            let prefix = command_prefix(&spec, program)?;
+            let prefix = command_prefix(&cmd, program)?;
             if prefix.is_empty() {
                 return Err(vai::Error::MissingCommand);
             }
             print(&prefix, &arguments)
         }
-        Mode::Exec { program } => execute(&command_prefix(&spec, program)?, &arguments).map(Some),
+        Mode::Exec { program } => execute(&command_prefix(&cmd, program)?, &arguments).map(Some),
     }
 }
 

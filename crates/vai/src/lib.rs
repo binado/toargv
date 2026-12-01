@@ -1,7 +1,7 @@
 //! I/O and command execution for the `vai` configuration-to-command CLI.
 //!
-//! [`load_spec`] loads a TOML or JSON file describing a command and validates
-//! it. The remaining helpers render or execute the resulting argument vector.
+//! [`load_cmd`] reads a TOML or JSON file into a [`Cmd`]. The command expands
+//! into an argument vector that the remaining helpers render or execute.
 #![warn(missing_docs)]
 
 /// Command-line parsing and resolved output modes.
@@ -24,24 +24,24 @@ use std::path::Path;
 pub use error::Error;
 pub use execute::execute;
 pub use load::{Format, load_config};
-pub use spec::Spec;
+pub use spec::Cmd;
 
-/// Loads a configuration and validates it as a command specification.
+/// Loads a configuration, checking its shape and field types.
 ///
 /// See [`load_config`] for how `source` and `format` are interpreted.
-pub fn load_spec(source: &Path, format: Option<Format>) -> Result<Spec, Error> {
-    Ok(Spec::from_value(&load_config(source, format)?)?)
+pub fn load_cmd(source: &Path, format: Option<Format>) -> Result<Cmd, Error> {
+    Ok(Cmd::from_value(&load_config(source, format)?)?)
 }
 
 /// Returns the command placed ahead of a specification's arguments: `program`
 /// if given, otherwise the specification's own command, which may be empty.
 ///
 /// Returns [`Error::CommandConflict`] if both are set.
-pub fn command_prefix(spec: &Spec, program: Option<&OsString>) -> Result<Vec<OsString>, Error> {
+pub fn command_prefix(cmd: &Cmd, program: Option<&OsString>) -> Result<Vec<OsString>, Error> {
     match program {
-        Some(_) if !spec.command().is_empty() => Err(Error::CommandConflict),
+        Some(_) if !cmd.command().is_empty() => Err(Error::CommandConflict),
         Some(program) => Ok(vec![program.clone()]),
-        None => Ok(spec.command().iter().map(OsString::from).collect()),
+        None => Ok(cmd.command().iter().map(OsString::from).collect()),
     }
 }
 

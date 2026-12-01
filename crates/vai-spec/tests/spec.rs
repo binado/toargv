@@ -1,16 +1,18 @@
 use serde_json::{Value, json};
-use vai_spec::{Error, Spec};
+use vai_spec::{Cmd, Error};
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()
 }
 
 fn arguments(value: Value) -> Vec<String> {
-    Spec::from_value(&value).unwrap().arguments(&[]).unwrap()
+    Cmd::from_value(&value).unwrap().arguments(&[]).unwrap()
 }
 
 fn error(value: Value) -> Error {
-    Spec::from_value(&value).unwrap_err()
+    Cmd::from_value(&value)
+        .and_then(|cmd| cmd.arguments(&[]))
+        .unwrap_err()
 }
 
 /// Returns the configuration path an error carries.
@@ -40,24 +42,24 @@ fn styled(style: Value, opts: Value) -> Vec<String> {
 
 #[test]
 fn expands_the_readme_example() {
-    let spec = Spec::from_value(&json!({
+    let cmd = Cmd::from_value(&json!({
         "command": ["external-cli", "build"],
         "args": ["in.txt", "out.txt"],
-        "opts": {"versions": [1, 2, 3], "verbose": true},
-        "style": {
-            "separator": true,
-            "opts": {"versions": {"list": {"join": ","}}},
-        },
+        "opts": {"versions": {"value": [1, 2, 3], "list": {"join": ","}}, "verbose": true},
+        "style": {"separator": true},
     }))
     .unwrap();
 
-    assert_eq!(spec.command(), ["external-cli", "build"]);
+    assert_eq!(cmd.command(), ["external-cli", "build"]);
     assert_eq!(
-        spec.arguments(&[]).unwrap(),
+        cmd.to_argv(&strings(&["-v"])).unwrap(),
         [
+            "external-cli",
+            "build",
             "--versions",
             "1,2,3",
             "--verbose",
+            "-v",
             "--",
             "in.txt",
             "out.txt"
@@ -72,9 +74,9 @@ fn every_top_level_key_is_optional_and_nullable() {
         json!({"command": null, "opts": null, "args": null, "style": null}),
         json!({"opts": {}, "args": [], "style": {}}),
     ] {
-        let spec = Spec::from_value(&value).unwrap();
-        assert!(spec.command().is_empty());
-        assert!(spec.arguments(&[]).unwrap().is_empty());
+        let cmd = Cmd::from_value(&value).unwrap();
+        assert!(cmd.command().is_empty());
+        assert!(cmd.arguments(&[]).unwrap().is_empty());
     }
 }
 
@@ -84,25 +86,24 @@ fn null_style_keys_are_unset() {
         arguments(json!({
             "style": {
                 "list": null, "bool": null, "assign": null, "separator": null,
-                "opts": {
-                    "x1": {"list": null, "bool": null, "assign": null, "flag": null},
-                    "x2": null,
-                },
             },
-            "opts": {"x1": ["a", "b"], "x2": true},
+            "opts": {
+                "x1": {"value": ["a", "b"], "list": null, "bool": null, "assign": null, "flag": null},
+                "none": {"value": null, "assign": "equals"},
+                "x2": true,
+            },
             "args": ["p"],
         })),
         ["--x1", "a", "--x1", "b", "--x2", "p"]
     );
-    assert_eq!(styled(json!({"opts": null}), json!({"x": 1})), ["-x", "1"]);
 }
 
 #[test]
 fn null_option_style_keys_inherit_the_file_style() {
     assert_eq!(
         styled(
-            json!({"assign": "equals", "opts": {"xx": {"assign": null}}}),
-            json!({"xx": 1})
+            json!({"assign": "equals"}),
+            json!({"xx": {"value": 1, "assign": null}})
         ),
         ["--xx=1"]
     );
@@ -227,16 +228,15 @@ fn option_style_overrides_file_style() {
         styled(
             json!({
                 "list": "spread", "bool": "negate", "assign": "equals",
-                "opts": {
-                    "l1": {"list": "repeat"},
-                    "b1": {"bool": "flag"},
-                    "a1": {"assign": "space"},
-                    "f1": {"flag": "-Force"},
-                },
             }),
             json!({
-                "l1": ["a"], "l2": ["b", "c"], "b1": false, "b2": false,
-                "a1": 1, "a2": 2, "f1": 3,
+                "l1": {"value": ["a"], "list": "repeat"},
+                "l2": ["b", "c"],
+                "b1": {"value": false, "bool": "flag"},
+                "b2": false,
+                "a1": {"value": 1, "assign": "space"},
+                "a2": 2,
+                "f1": {"value": 3, "flag": "-Force"},
             })
         ),
         [
@@ -249,11 +249,11 @@ fn option_style_overrides_file_style() {
 fn flag_overrides_allow_reserved_and_unwritable_keys() {
     assert_eq!(
         styled(
-            json!({"opts": {
-                "child_args": {"flag": "--args"},
-                "two words": {"flag": "-t"},
-            }}),
-            json!({"child_args": 1, "two words": 2})
+            json!({}),
+            json!({
+                "child_args": {"value": 1, "flag": "--args"},
+                "two words": {"value": 2, "flag": "-t"},
+            })
         ),
         ["--args", "1", "-t", "2"]
     );
@@ -275,12 +275,12 @@ fn separator_requires_args() {
 
 #[test]
 fn extra_goes_between_options_and_separator() {
-    let spec = Spec::from_value(&json!({
+    let cmd = Cmd::from_value(&json!({
         "opts": {"xx": 1}, "args": ["p"], "style": {"separator": true},
     }))
     .unwrap();
     assert_eq!(
-        spec.arguments(&strings(&["extra", "-v"])).unwrap(),
+        cmd.arguments(&strings(&["extra", "-v"])).unwrap(),
         ["--xx", "1", "extra", "-v", "--", "p"]
     );
 }
@@ -291,8 +291,8 @@ fn unknown_keys_are_errors_at_every_level() {
     assert_error_path(json!({"option": null}), "option");
     assert_error_path(json!({"style": {"flag": "-x"}}), "style.flag");
     assert_error_path(
-        json!({"style": {"opts": {"x": {"separator": true}}}}),
-        "style.opts.x.separator",
+        json!({"opts": {"two words": {"value": 1, "separator": true}}}),
+        "opts.\"two words\".separator",
     );
     assert!(
         error(json!({"option": {}}))
@@ -313,8 +313,7 @@ fn containers_must_have_the_right_type() {
     assert_error_path(json!({"args": "x"}), "args");
     assert_error_path(json!({"command": "x"}), "command");
     assert_error_path(json!({"style": true}), "style");
-    assert_error_path(json!({"style": {"opts": 1}}), "style.opts");
-    assert_error_path(json!({"style": {"opts": {"x": 1}}}), "style.opts.x");
+    assert_error_path(json!({"style": [null, null, null, null]}), "style");
 }
 
 #[test]
@@ -324,8 +323,8 @@ fn command_errors() {
     assert_error_path(json!({"command": ["x", 1]}), "command[1]");
     assert_error_path(json!({"command": ["x", null]}), "command[1]");
 
-    let spec = Spec::from_value(&json!({"command": ["x", ""]})).unwrap();
-    assert_eq!(spec.command(), ["x", ""]);
+    let cmd = Cmd::from_value(&json!({"command": ["x", ""]})).unwrap();
+    assert_eq!(cmd.command(), ["x", ""]);
 }
 
 #[test]
@@ -337,7 +336,24 @@ fn args_errors() {
 
 #[test]
 fn option_value_errors() {
-    assert_error_path(json!({"opts": {"xx": {}}}), "opts.xx");
+    let missing = error(json!({"opts": {"xx": {"assign": "equals"}}}));
+    assert_eq!(error_path(&missing), "opts.xx");
+    assert!(
+        missing.to_string().contains("missing field `value`"),
+        "{missing}"
+    );
+    assert_error_path(
+        json!({"opts": {"versions": {"value": [1, {}]}}}),
+        "opts.versions.value[1]",
+    );
+    assert_error_path(
+        json!({"opts": {"group": {"child": {"value": 1}}}}),
+        "opts.group.child",
+    );
+    assert_error_path(
+        json!({"opts": {"group": {"value": {"child": 1}}}}),
+        "opts.group.value",
+    );
     assert_error_path(json!({"opts": {"xx": [1, []]}}), "opts.xx[1]");
     assert_error_path(json!({"opts": {"xx": [1, null]}}), "opts.xx[1]");
     assert_error_path(json!({"opts": {"xx": [{}]}}), "opts.xx[0]");
@@ -357,7 +373,7 @@ fn option_key_errors() {
 #[test]
 fn a_flag_override_does_not_excuse_a_dashed_key() {
     assert_error_path(
-        json!({"opts": {"-x": 1}, "style": {"opts": {"-x": {"flag": "-x"}}}}),
+        json!({"opts": {"-x": {"value": 1, "flag": "-x"}}}),
         "opts.-x",
     );
 }
@@ -398,10 +414,9 @@ fn style_value_errors() {
                 json!({"style": {key: value.clone()}}),
                 &format!("style.{key}"),
             );
-            // Unused option styles are still parsed.
             assert_error_path(
-                json!({"style": {"opts": {"xx": {key: value}}}}),
-                &format!("style.opts.xx.{key}"),
+                json!({"opts": {"xx": {"value": null, key: value}}}),
+                &format!("opts.xx.{key}"),
             );
         }
     }
@@ -412,19 +427,24 @@ fn style_value_errors() {
 fn flag_override_errors() {
     for flag in ["", "x", "-", "--", "--a=b", "--a b", "--a\tb", "--a\0b"] {
         assert_error_path(
-            json!({"style": {"opts": {"xx": {"flag": flag}}}}),
-            "style.opts.xx.flag",
+            json!({"opts": {"xx": {"value": true, "flag": flag}}}),
+            "opts.xx.flag",
         );
     }
     assert_error_path(
-        json!({"style": {"opts": {"xx": {"flag": 1}}}}),
-        "style.opts.xx.flag",
+        json!({"opts": {"xx": {"value": true, "flag": 1}}}),
+        "opts.xx.flag",
     );
 }
 
 #[test]
-fn unused_option_styles_are_valid() {
-    assert!(arguments(json!({"style": {"opts": {"xx": {"list": "spread"}}}})).is_empty());
+fn legacy_option_styles_are_rejected() {
+    for value in [json!({"xx": {"list": "spread"}}), Value::Null] {
+        assert!(matches!(
+            Cmd::from_value(&json!({"style": {"opts": value}})),
+            Err(Error::UnknownKey { path, .. }) if path == "style.opts"
+        ));
+    }
 }
 
 #[test]
@@ -434,6 +454,15 @@ fn join_rejects_elements_containing_the_separator() {
     });
     assert!(matches!(error(value.clone()), Error::JoinCollision { .. }));
     assert_error_path(value, "opts.xx[1]");
+
+    let cmd = Cmd::from_value(&json!({
+        "opts": {"versions": {"value": [1, "2,3"], "list": {"join": ","}}},
+    }))
+    .unwrap();
+    assert!(matches!(
+        cmd.arguments(&[]),
+        Err(Error::JoinCollision { path, .. }) if path == "opts.versions.value[1]"
+    ));
 }
 
 #[test]
@@ -447,23 +476,23 @@ fn negate_needs_a_long_flag_for_booleans_only() {
         assert_error_path(json!({"style": style, "opts": {"j": value}}), "opts.j");
         assert_error_path(
             json!({
-                "style": {"bool": "negate", "opts": {"long": {"flag": "-long"}}},
-                "opts": {"long": value},
+                "style": {"bool": "negate"},
+                "opts": {"long": {"value": value, "flag": "-long"}},
             }),
             "opts.long",
         );
     }
     assert_eq!(
         styled(
-            json!({"bool": "negate", "opts": {"j": {"flag": "--jobs"}}}),
-            json!({"j": false})
+            json!({"bool": "negate"}),
+            json!({"j": {"value": false, "flag": "--jobs"}})
         ),
         ["--no-jobs"]
     );
 }
 
-fn spread_spec(opts: Value, args: Value, separator: bool) -> Spec {
-    Spec::from_value(&json!({
+fn spread_spec(opts: Value, args: Value, separator: bool) -> Cmd {
+    Cmd::from_value(&json!({
         "opts": opts, "args": args,
         "style": {"list": "spread", "separator": separator},
     }))
@@ -472,8 +501,8 @@ fn spread_spec(opts: Value, args: Value, separator: bool) -> Spec {
 
 #[test]
 fn a_trailing_spread_cannot_absorb_args_or_extra() {
-    let spec = spread_spec(json!({"xx": ["a"]}), json!(["p"]), false);
-    let error = spec.arguments(&[]).unwrap_err();
+    let cmd = spread_spec(json!({"xx": ["a"]}), json!(["p"]), false);
+    let error = cmd.arguments(&[]).unwrap_err();
     assert_eq!(
         error,
         Error::UnboundedSpread {
@@ -481,9 +510,9 @@ fn a_trailing_spread_cannot_absorb_args_or_extra() {
             next: "p".to_owned(),
         }
     );
-    assert!(spec.arguments(&strings(&["extra"])).is_err());
+    assert!(cmd.arguments(&strings(&["extra"])).is_err());
     assert_eq!(
-        spec.arguments(&strings(&["-v", "extra"])).unwrap(),
+        cmd.arguments(&strings(&["-v", "extra"])).unwrap(),
         ["--xx", "a", "-v", "extra", "p"]
     );
 
@@ -494,19 +523,19 @@ fn a_trailing_spread_cannot_absorb_args_or_extra() {
 
 #[test]
 fn a_separator_bounds_a_trailing_spread_only_without_extra() {
-    let spec = spread_spec(json!({"xx": ["a"]}), json!(["p"]), true);
-    assert_eq!(spec.arguments(&[]).unwrap(), ["--xx", "a", "--", "p"]);
-    assert!(spec.arguments(&strings(&["extra"])).is_err());
+    let cmd = spread_spec(json!({"xx": ["a"]}), json!(["p"]), true);
+    assert_eq!(cmd.arguments(&[]).unwrap(), ["--xx", "a", "--", "p"]);
+    assert!(cmd.arguments(&strings(&["extra"])).is_err());
     assert_eq!(
-        spec.arguments(&strings(&["-v"])).unwrap(),
+        cmd.arguments(&strings(&["-v"])).unwrap(),
         ["--xx", "a", "-v", "--", "p"]
     );
 }
 
 #[test]
 fn a_spread_is_fine_when_nothing_follows_it() {
-    let spec = spread_spec(json!({"xx": ["a"]}), json!([]), false);
-    assert_eq!(spec.arguments(&[]).unwrap(), ["--xx", "a"]);
+    let cmd = spread_spec(json!({"xx": ["a"]}), json!([]), false);
+    assert_eq!(cmd.arguments(&[]).unwrap(), ["--xx", "a"]);
 }
 
 #[test]
@@ -521,7 +550,7 @@ fn only_the_last_emitted_option_can_absorb_arguments() {
     assert_eq!(empty_last.arguments(&[]).unwrap(), ["--yy", "1", "p"]);
 
     // Options that emit nothing do not bound an earlier spread.
-    for value in [json!([]), json!(null), json!(false)] {
+    for value in [json!([]), json!(null), json!(false), json!({"value": null})] {
         let omitted = spread_spec(json!({"xx": ["a"], "yy": value}), json!(["p"]), false);
         assert!(omitted.arguments(&[]).is_err());
     }
