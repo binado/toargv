@@ -1,8 +1,7 @@
-//! I/O and command execution for the `toargv` configuration-to-arguments CLI.
+//! I/O and command execution for the `toargv` configuration-to-command CLI.
 //!
-//! [`build_arguments`] loads a TOML or JSON configuration, parses an argv
-//! template, and expands it into an ordered argument vector. The remaining
-//! helpers render or execute that vector.
+//! [`load_spec`] loads a TOML or JSON file describing a command and validates
+//! it. The remaining helpers render or execute the resulting argument vector.
 #![warn(missing_docs)]
 
 /// Command-line parsing and resolved output modes.
@@ -13,9 +12,9 @@ pub mod error;
 pub mod execute;
 /// Configuration loading.
 pub mod load;
-/// Template parsing and expansion re-exported from [`toargv_template`].
-pub mod template {
-    pub use toargv_template::*;
+/// Command specifications re-exported from [`toargv_spec`].
+pub mod spec {
+    pub use toargv_spec::*;
 }
 
 use std::borrow::Cow;
@@ -24,14 +23,26 @@ use std::path::Path;
 
 pub use error::Error;
 pub use execute::execute;
-pub use load::load_config;
-pub use template::{Template, expand};
+pub use load::{Format, load_config};
+pub use spec::Spec;
 
-/// Loads a configuration, parses an argv template, and expands its arguments.
-pub fn build_arguments(config_path: &Path, template: &[String]) -> Result<Vec<String>, Error> {
-    let config = load_config(config_path)?;
-    let template = Template::parse(template)?;
-    Ok(expand(&config, &template)?)
+/// Loads a configuration and validates it as a command specification.
+///
+/// See [`load_config`] for how `source` and `format` are interpreted.
+pub fn load_spec(source: &Path, format: Option<Format>) -> Result<Spec, Error> {
+    Ok(Spec::from_value(&load_config(source, format)?)?)
+}
+
+/// Returns the command placed ahead of a specification's arguments: `program`
+/// if given, otherwise the specification's own command, which may be empty.
+///
+/// Returns [`Error::CommandConflict`] if both are set.
+pub fn command_prefix(spec: &Spec, program: Option<&OsString>) -> Result<Vec<OsString>, Error> {
+    match program {
+        Some(_) if !spec.command().is_empty() => Err(Error::CommandConflict),
+        Some(program) => Ok(vec![program.clone()]),
+        None => Ok(spec.command().iter().map(OsString::from).collect()),
+    }
 }
 
 /// Concatenates a command prefix with expanded arguments, matching the argv

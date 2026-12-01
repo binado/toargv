@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
-/// A configuration, grammar, rendering, or execution failure.
+/// A configuration, specification, rendering, or execution failure.
 #[derive(Debug, Error)]
 pub enum Error {
     /// A configuration file could not be read.
@@ -16,8 +16,8 @@ pub enum Error {
         source: io::Error,
     },
 
-    /// The configuration path does not have a supported extension.
-    #[error("configuration file `{0}` must have a .toml or .json extension")]
+    /// The configuration path has an unsupported extension.
+    #[error("configuration file `{0}` must have a .toml or .json extension, or pass --format")]
     UnsupportedConfigFormat(PathBuf),
 
     /// A TOML or JSON configuration could not be parsed.
@@ -31,9 +31,17 @@ pub enum Error {
         message: String,
     },
 
-    /// Template validation or argument expansion failed.
+    /// Specification validation or argument expansion failed.
     #[error(transparent)]
-    Template(#[from] toargv_template::Error),
+    Spec(#[from] toargv_spec::Error),
+
+    /// The configuration format cannot be inferred and was not given.
+    #[error("cannot infer the format of `{0}`: pass --format toml or --format json")]
+    MissingFormat(PathBuf),
+
+    /// Both the configuration and the caller name a program.
+    #[error("--exec cannot be used when the configuration sets `command`; use --run instead")]
+    CommandConflict,
 
     /// A child process could not be started.
     #[error("failed to execute `{program}`: {source}")]
@@ -45,8 +53,8 @@ pub enum Error {
         source: io::Error,
     },
 
-    /// Process execution was requested without a program.
-    #[error("an executable command is required")]
+    /// Process execution was requested without a command.
+    #[error("no command to run: set `command` in the configuration")]
     MissingCommand,
 
     /// An argument cannot be represented as safe shell syntax.

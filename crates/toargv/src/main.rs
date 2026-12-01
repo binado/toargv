@@ -2,7 +2,7 @@ use std::process::{self, ExitStatus};
 
 use clap::Parser;
 use toargv::cli::{Cli, Mode};
-use toargv::{build_arguments, execute, full_argv, render_shell};
+use toargv::{command_prefix, execute, full_argv, load_spec, render_shell};
 
 fn main() {
     let cli = Cli::parse();
@@ -18,17 +18,20 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<Option<ExitStatus>, toargv::Error> {
-    let arguments = build_arguments(&cli.config, &cli.template)?;
+    let spec = load_spec(&cli.config, cli.format)?;
+    let arguments = spec.arguments(&cli.extra)?;
 
     match cli.mode() {
         Mode::Check => Ok(None),
         Mode::Print { program } => {
-            let prefix = program.map_or(&[][..], std::slice::from_ref);
-            let argv = full_argv(prefix, &arguments);
+            let argv = full_argv(&command_prefix(&spec, program)?, &arguments);
             println!("{}", render_shell(&argv)?);
             Ok(None)
         }
-        Mode::Exec { program } => execute(std::slice::from_ref(program), &arguments).map(Some),
+        Mode::Run => execute(&command_prefix(&spec, None)?, &arguments).map(Some),
+        Mode::Exec { program } => {
+            execute(&command_prefix(&spec, Some(program))?, &arguments).map(Some)
+        }
     }
 }
 
