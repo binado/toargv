@@ -163,6 +163,8 @@ checksum = "d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9"
 dependencies = [
  "equivalent",
  "hashbrown",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -289,6 +291,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_path_to_error"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+dependencies = [
+ "itoa",
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde_spanned"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -409,21 +422,14 @@ name = "vai"
 version = "0.1.2"
 dependencies = [
  "clap",
+ "indexmap",
+ "serde",
  "serde_json",
+ "serde_path_to_error",
  "shlex",
  "tempfile",
  "thiserror",
  "toml",
- "vai-spec",
-]
-
-[[package]]
-name = "vai-spec"
-version = "0.1.2"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
 ]
 
 [[package]]

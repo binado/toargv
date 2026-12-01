@@ -13,14 +13,11 @@ command = ["external-cli", "build"]
 args = ["in.txt", "out.txt"]
 
 [opts]
-versions = [1, 2, 3]
+versions = { value = [1, 2, 3], list = { join = "," } }
 verbose = true
 
 [style]
 separator = true
-
-[style.opts]
-versions = { list = { join = "," } }
 ```
 
 Print the command, or run it:
@@ -45,8 +42,8 @@ cargo install --path crates/vai
 
 ## File format
 
-The top level accepts four keys, all optional. Any other key is an error, and
-so is an unknown key inside `style`.
+The top level accepts four optional keys. Unknown keys are errors at the top
+level, in `style`, and in styled options.
 
 | Key | Value |
 | --- | --- |
@@ -66,7 +63,7 @@ The output order is always:
 In TOML, `command` and `args` must come before the first table header.
 Otherwise they belong to that table: `opts.command` and `opts.args` are always
 errors. If the program has a real `--args` option, use another key with
-`flag = "--args"` in its style.
+`flag = "--args"` in the option's table.
 
 JSON null for a top-level or style key means unset.
 
@@ -81,7 +78,12 @@ and dashes are not converted. Keys cannot be empty or start with `-`.
 | Boolean | Depends on the `bool` style. |
 | Array of strings, numbers, and booleans | Depends on the `list` style. Booleans become `true` or `false`. |
 | Empty array or null | Nothing, under any style. |
-| Table, nested array, or null inside an array | Error. |
+| Table | A styled option: expands `value` using the option's effective style. |
+| Nested array, or null or a table inside an array | Error. |
+
+Every table under `opts` is a styled option. It requires `value`, which accepts
+any of the other forms above, and allows only the style overrides listed below.
+There are no nested option groups.
 
 TOML dates and times are strings. Non-finite TOML floats are errors.
 
@@ -90,8 +92,11 @@ values whose spelling matters: `version = "1.10"`.
 
 ### Style
 
-Keys in `[style]` apply to the whole file. Keys in `[style.opts.<name>]` apply to
-`opts.<name>` and take precedence.
+Keys in `[style]` set defaults for the whole file. A styled option puts
+overrides alongside its required `value` field. For example,
+`output = { value = "out.txt", assign = "equals" }` emits `--output=out.txt`.
+Omitted or JSON null overrides inherit the file defaults. In JSON, an option
+with `"value": null` is skipped, just like a bare null.
 
 | Key | Scope | Values (default first) |
 | --- | --- | --- |
@@ -118,11 +123,16 @@ Keys in `[style]` apply to the whole file. Keys in `[style.opts.<name>]` apply t
   `j = 4` still works when `negate` is set for the whole file.
 - A flag must start with `-`, cannot be `-` or `--`, and cannot contain `=`,
   whitespace, or NUL.
-- A `[style.opts.<name>]` entry is validated even if `opts.<name>` is absent.
 
-A spread has no visible end. If the last emitted option is a spread, the next
-token must be the `--` separator or an EXTRA argument starting with `-`. It is an
-error for any other EXTRA argument, or for `args`, to follow it directly.
+A spread has no visible end, so two rules apply if the last option that emits
+anything is a spread:
+
+- Nonempty `args` need `style.separator`. This holds whatever EXTRA contains, and
+  also for `args` that start with `-`, including a literal `"--"`.
+- The first EXTRA argument, if any, must start with `-`. The separator does not
+  help here, since it comes after EXTRA.
+
+The first rule is checked first.
 
 ## Usage
 
@@ -184,10 +194,10 @@ unchanged, and placeholders are not expanded. Move the template into the file:
 | 0.1 template | 0.2 file |
 | --- | --- |
 | `--output '{output}'` | `opts.output = "..."` |
-| `'--output={output}'` | Same, with `assign = "equals"` |
+| `'--output={output}'` | `opts.output = { value = "...", assign = "equals" }` |
 | `'{?verbose:-v}'` | `opts.v = true` |
 | `'{*files:--file}'` | `opts.file = [...]` |
-| `--files '{files...}'` | `opts.files = [...]` with `list = "spread"` |
+| `--files '{files...}'` | `opts.files = { value = [...], list = "spread" }` |
 | `'{input}'` | An element of `args` |
 | `'{jobs:-4}'` | `opts.jobs = 4` |
 | `'{dir}/{name}.txt'` | The complete string |

@@ -1,58 +1,38 @@
 //! I/O and command execution for the `vai` configuration-to-command CLI.
 //!
-//! [`load_spec`] loads a TOML or JSON file describing a command and validates
-//! it. The remaining helpers render or execute the resulting argument vector.
+//! [`load_cmd_config`] reads a TOML or JSON file into a [`CmdConfig`]. With what
+//! the command line adds, an [`Invocation`] becomes a [`Cmd`], and a `Cmd` becomes
+//! the process to run, or to print with [`render_command`].
 #![warn(missing_docs)]
 
 /// Command-line parsing and resolved output modes.
 pub mod cli;
+/// The process built from a specification.
+pub mod command;
 /// Errors returned by loading, rendering, and execution.
 pub mod error;
-/// Direct process execution without a shell.
-pub mod execute;
 /// Configuration loading.
 pub mod load;
-/// Command specifications re-exported from [`vai_spec`].
-pub mod spec {
-    pub use vai_spec::*;
-}
+/// The command specification: its schema, validation, and expansion.
+pub mod spec;
 
 use std::borrow::Cow;
-use std::ffi::OsString;
 use std::path::Path;
+use std::process::Command;
 
+pub use command::{Cmd, Invocation};
 pub use error::Error;
-pub use execute::execute;
 pub use load::{Format, load_config};
-pub use spec::Spec;
+pub use spec::CmdConfig;
 
-/// Loads a configuration and validates it as a command specification.
+/// Loads a configuration, checking its syntax and then its schema.
+///
+/// What the values mean is checked when the configuration is expanded, with the
+/// extra arguments, by converting an [`Invocation`] into a [`Cmd`].
 ///
 /// See [`load_config`] for how `source` and `format` are interpreted.
-pub fn load_spec(source: &Path, format: Option<Format>) -> Result<Spec, Error> {
-    Ok(Spec::from_value(&load_config(source, format)?)?)
-}
-
-/// Returns the command placed ahead of a specification's arguments: `program`
-/// if given, otherwise the specification's own command, which may be empty.
-///
-/// Returns [`Error::CommandConflict`] if both are set.
-pub fn command_prefix(spec: &Spec, program: Option<&OsString>) -> Result<Vec<OsString>, Error> {
-    match program {
-        Some(_) if !spec.command().is_empty() => Err(Error::CommandConflict),
-        Some(program) => Ok(vec![program.clone()]),
-        None => Ok(spec.command().iter().map(OsString::from).collect()),
-    }
-}
-
-/// Concatenates a command prefix with expanded arguments, matching the argv
-/// `execute` spawns.
-pub fn full_argv(prefix: &[OsString], expanded: &[String]) -> Vec<String> {
-    prefix
-        .iter()
-        .map(|argument| argument.to_string_lossy().into_owned())
-        .chain(expanded.iter().cloned())
-        .collect()
+pub fn load_cmd_config(source: &Path, format: Option<Format>) -> Result<CmdConfig, Error> {
+    Ok(CmdConfig::from_value(&load_config(source, format)?)?)
 }
 
 /// Renders an argument vector as shell syntax that preserves argument
@@ -70,4 +50,17 @@ pub fn render_shell(arguments: &[String]) -> Result<String, Error> {
         })
         .collect::<Result<Vec<_>, _>>()
         .map(|parts| parts.join(" "))
+}
+
+/// Renders the program and arguments of a command as shell syntax, which is
+/// what the process would run.
+///
+/// Returns [`Error::Unquotable`] under the same conditions as [`render_shell`].
+/// Arguments that are not valid UTF-8 are converted lossily.
+pub fn render_command(command: &Command) -> Result<String, Error> {
+    let argv: Vec<String> = std::iter::once(command.get_program())
+        .chain(command.get_args())
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    render_shell(&argv)
 }

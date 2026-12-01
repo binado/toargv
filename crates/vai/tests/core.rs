@@ -1,8 +1,21 @@
+use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use tempfile::tempdir;
-use vai::{Error, Format, load_config, load_spec, render_shell};
+use vai::spec::{CmdConfig, SemanticError};
+use vai::{
+    Cmd, Error, Format, Invocation, load_cmd_config, load_config, render_command, render_shell,
+};
+
+fn arguments(path: &Path) -> Vec<String> {
+    load_cmd_config(path, None)
+        .unwrap()
+        .expand(&[])
+        .unwrap()
+        .arguments
+}
 
 fn shell(arguments: &[&str]) -> String {
     let owned: Vec<String> = arguments.iter().map(|value| value.to_string()).collect();
@@ -15,10 +28,10 @@ fn loads_a_spec() {
     let path = directory.path().join("config.toml");
     fs::write(&path, "command = [\"p\"]\n[opts]\nwhen = 2026-08-13\n").unwrap();
 
-    let spec = load_spec(&path, None).unwrap();
+    let expansion = load_cmd_config(&path, None).unwrap().expand(&[]).unwrap();
 
-    assert_eq!(spec.command(), ["p"]);
-    assert_eq!(spec.arguments(&[]).unwrap(), ["--when", "2026-08-13"]);
+    assert_eq!(expansion.command, ["p"]);
+    assert_eq!(expansion.arguments, ["--when", "2026-08-13"]);
 }
 
 #[test]
@@ -31,10 +44,23 @@ fn preserves_key_order_in_both_formats() {
 
     for path in [toml_path, json_path] {
         assert_eq!(
-            load_spec(&path, None).unwrap().arguments(&[]).unwrap(),
+            arguments(&path),
             ["--zeta", "1", "--alpha", "2", "--mid", "3"]
         );
     }
+}
+
+#[test]
+fn styled_toml_subtables_keep_file_order() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    fs::write(
+        &path,
+        "[opts.zeta]\nvalue = 1\n[opts.alpha]\nvalue = 2\nassign = 'equals'\n[opts.mid]\nvalue = 3\n",
+    )
+    .unwrap();
+
+    assert_eq!(arguments(&path), ["--zeta", "1", "--alpha=2", "--mid", "3"]);
 }
 
 #[test]
@@ -128,4 +154,111 @@ fn rejects_unknown_config_extensions() {
             .to_string()
             .contains(".toml")
     );
+}
+
+fn config(source: &str) -> CmdConfig {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    fs::write(&path, source).unwrap();
+    load_cmd_config(&path, None).unwrap()
+}
+
+fn cmd(config: &CmdConfig, program: Option<&str>, extra: &[&str]) -> Result<Cmd, Error> {
+    let extra: Vec<String> = extra.iter().map(|value| value.to_string()).collect();
+    Cmd::try_from(Invocation {
+        config,
+        program: program.map(OsString::from).as_deref(),
+        extra: &extra,
+    })
+}
+
+fn argv(command: &Command) -> Vec<&str> {
+    std::iter::once(command.get_program())
+        .chain(command.get_args())
+        .map(|argument| argument.to_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn loading_checks_the_schema_but_not_the_values() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+
+    fs::write(&path, "opts = []").unwrap();
+    assert!(matches!(
+        load_cmd_config(&path, None),
+        Err(Error::Schema(_))
+    ));
+
+    fs::write(&path, "command = []").unwrap();
+    let config = load_cmd_config(&path, None).unwrap();
+    assert!(matches!(
+        cmd(&config, None, &[]),
+        Err(Error::Semantic(SemanticError::InvalidValue { .. }))
+    ));
+}
+
+#[test]
+fn a_command_places_the_program_prefix_arguments_and_extra() {
+    let config = config("command = ['p', 'sub']\nargs = ['a b']\n[opts]\nxx = 1\n");
+
+    let cmd = cmd(&config, None, &["-v"]).unwrap();
+    assert_eq!(cmd.program().unwrap(), "p");
+    assert_eq!(cmd.args(), ["sub", "--xx", "1", "-v", "a b"]);
+    assert_eq!(cmd.argv(), ["p", "sub", "--xx", "1", "-v", "a b"]);
+
+    let command = Command::try_from(cmd).unwrap();
+    assert_eq!(argv(&command), ["p", "sub", "--xx", "1", "-v", "a b"]);
+    assert_eq!(render_command(&command).unwrap(), "p sub --xx 1 -v 'a b'");
+}
+
+#[test]
+fn a_command_line_program_replaces_a_missing_command() {
+    let config = config("args = ['a']");
+
+    let command = Command::try_from(cmd(&config, Some("my program"), &[]).unwrap()).unwrap();
+
+    assert_eq!(argv(&command), ["my program", "a"]);
+}
+
+#[test]
+fn both_the_file_and_the_command_line_cannot_name_a_program() {
+    let config = config("command = ['q']");
+
+    assert!(matches!(
+        cmd(&config, Some("p"), &[]),
+        Err(Error::CommandConflict)
+    ));
+}
+
+#[test]
+fn without_a_program_a_command_can_be_printed_but_not_run() {
+    let config = config("args = ['a b']\n[opts]\nxx = 1\n");
+
+    let cmd = cmd(&config, None, &[]).unwrap();
+
+    assert_eq!(cmd.program(), None);
+    assert_eq!(cmd.argv(), ["--xx", "1", "a b"]);
+    assert!(matches!(Command::try_from(cmd), Err(Error::MissingCommand)));
+}
+
+#[test]
+fn a_spread_cannot_absorb_extra() {
+    let config = config("command = ['p']\n[opts]\nxx = { value = [1], list = 'spread' }\n");
+
+    assert!(matches!(
+        cmd(&config, None, &["extra"]),
+        Err(Error::Semantic(SemanticError::AbsorbedExtra { .. }))
+    ));
+    assert!(cmd(&config, None, &["-v"]).is_ok());
+}
+
+#[test]
+fn an_invalid_file_is_reported_before_a_program_conflict() {
+    let config = config("command = ['q']\nargs = [true]");
+
+    assert!(matches!(
+        cmd(&config, Some("p"), &[]),
+        Err(Error::Semantic(_))
+    ));
 }
