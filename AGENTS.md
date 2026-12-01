@@ -81,10 +81,12 @@ Options are emitted in file order. The crate therefore enables `preserve_order` 
 validates the whole document and expands every option, so a successful `Expansion`
 is complete. Nothing is cached between calls, since EXTRA can change the result.
 
-- `spec/config.rs`: the schema, `CmdConfig`. Structure only. `Table` and `Array`
-  require those forms for the root and `style`, because derived structs also
-  accept arrays. Hand-written visitors keep serde internals out of messages; do
-  not use `#[serde(untagged)]`.
+- `spec/config.rs`: the schema, `CmdConfig`. Structure only. `Table` requires a
+  table for the root and `style`, because derived structs also accept arrays.
+  `#[serde(untagged, expecting = "...")]` is used only for leaf enums (`Scalar`)
+  that have no nested containers; container enums (`Opt`, `Leaf`) use
+  hand-written visitors so nested errors and `serde_path_to_error` paths are
+  preserved without exposing serde internals.
 - `spec/expansion.rs`: `expand`, in order: `command`, file style, options in file
   order, `args`, the spread rules, then the output.
 - `spec/expand.rs`: validation of one option and its expansion into a group of

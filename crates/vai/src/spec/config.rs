@@ -22,9 +22,9 @@ use super::{SchemaError, path};
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CmdConfig {
-    pub(super) command: Option<Array<String>>,
+    pub(super) command: Option<Vec<String>>,
     pub(super) opts: Option<IndexMap<String, Opt>>,
-    pub(super) args: Option<Array<Scalar>>,
+    pub(super) args: Option<Vec<Scalar>>,
     pub(super) style: Option<Table<Style>>,
 }
 
@@ -75,30 +75,6 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Table<T> {
     }
 }
 
-/// An array, named as such in error messages.
-#[derive(Debug, Default)]
-pub(crate) struct Array<T>(pub(crate) Vec<T>);
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Array<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ArrayVisitor<T>(PhantomData<T>);
-
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for ArrayVisitor<T> {
-            type Value = Array<T>;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an array")
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
-                Vec::deserialize(SeqAccessDeserializer::new(seq)).map(Array)
-            }
-        }
-
-        deserializer.deserialize_seq(ArrayVisitor(PhantomData))
-    }
-}
-
 #[derive(Debug)]
 pub(crate) enum Opt {
     Bare(Leaf),
@@ -123,7 +99,8 @@ pub(crate) enum Leaf {
     List(Vec<Scalar>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Deserialize)]
+#[serde(untagged, expecting = "expected a string, number, or boolean")]
 pub(crate) enum Scalar {
     String(String),
     Number(Number),
@@ -137,44 +114,6 @@ impl fmt::Display for Scalar {
             Self::Number(value) => value.fmt(f),
             Self::Bool(value) => value.fmt(f),
         }
-    }
-}
-
-impl<'de> Deserialize<'de> for Scalar {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ScalarVisitor;
-
-        impl Visitor<'_> for ScalarVisitor {
-            type Value = Scalar;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a string, number, or boolean")
-            }
-
-            fn visit_bool<E: de::Error>(self, value: bool) -> Result<Scalar, E> {
-                Ok(Scalar::Bool(value))
-            }
-
-            fn visit_str<E: de::Error>(self, value: &str) -> Result<Scalar, E> {
-                Ok(Scalar::String(value.to_owned()))
-            }
-
-            fn visit_i64<E: de::Error>(self, value: i64) -> Result<Scalar, E> {
-                Ok(Scalar::Number(value.into()))
-            }
-
-            fn visit_u64<E: de::Error>(self, value: u64) -> Result<Scalar, E> {
-                Ok(Scalar::Number(value.into()))
-            }
-
-            fn visit_f64<E: de::Error>(self, value: f64) -> Result<Scalar, E> {
-                Number::from_f64(value)
-                    .map(Scalar::Number)
-                    .ok_or_else(|| E::custom("expected a finite number"))
-            }
-        }
-
-        deserializer.deserialize_any(ScalarVisitor)
     }
 }
 
