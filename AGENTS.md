@@ -1,7 +1,11 @@
-<coding_guidelines>
-# CLAUDE.md
+# Agent guidelines
 
 This file provides guidance to AI agents when working with code in this repository.
+
+## Conventions
+
+- Commit messages with conventional commits format
+- Code comments should not enforce invariants. Those should be enforced by the code design.
 
 ## Commands
 
@@ -18,11 +22,6 @@ cargo test -p vai-spec --test spec
 # run the CLI without installing
 cargo run -p vai -- config.toml
 ```
-
-Pre-commit hooks are managed by [prek](https://github.com/j178/prek) (`prek.toml`, not
-`.pre-commit-config.yaml`): `prek run --all-files` runs the fmt and clippy hooks above.
-
-Rust edition 2024 with an MSRV of Rust 1.88.
 
 ## Architecture
 
@@ -124,4 +123,3 @@ argv boundaries, output, errors, exit statuses, and clap separation.
 
 `README.md` is the user-facing file format and CLI specification. Any schema, style,
 type, argv-boundary, or execution behavior change requires a matching README update.
-</coding_guidelines>
