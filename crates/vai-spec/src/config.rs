@@ -1,4 +1,4 @@
-//! The shape of a configuration document. What its values mean is checked when
+//! The shape of a configuration document, as [`CmdConfig`]. What its values mean is checked when
 //! it is converted into a [`Cmd`](crate::Cmd).
 
 use std::fmt;
@@ -16,17 +16,17 @@ use crate::{SchemaError, path};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Document {
+pub(crate) struct CmdConfig {
     pub(crate) command: Option<Array<String>>,
-    pub(crate) opts: Option<Table<IndexMap<String, Opt>>>,
+    pub(crate) opts: Option<IndexMap<String, Opt>>,
     pub(crate) args: Option<Array<Scalar>>,
     pub(crate) style: Option<Table<Style>>,
 }
 
-impl Document {
+impl CmdConfig {
     pub(crate) fn from_value(value: &Value) -> Result<Self, SchemaError> {
         serde_path_to_error::deserialize(value)
-            .map(|Table(document)| document)
+            .map(|Table(config)| config)
             .map_err(|error| {
                 let mut location = String::new();
                 for segment in error.path() {

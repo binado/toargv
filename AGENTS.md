@@ -45,14 +45,14 @@ behavior specific to one tool.
 config ──load_config──▶ Value ──Cmd::from_value──▶ Cmd ──arguments(extra)──▶ argv
 ```
 
-`Cmd::from_value` has two stages: `Value` into the private `Document`, then
-`Document` into `Cmd`. Each stage of the pipeline has its own error:
+`Cmd::from_value` has two stages: `Value` into the private `CmdConfig`, then
+`CmdConfig` into `Cmd`. Each stage of the pipeline has its own error:
 
 | Stage | Conversion | Error |
 |---|---|---|
 | Syntax | text → `Value` | `vai::Error::ParseConfig` |
-| Schema | `Value` → `Document` | `SchemaError` |
-| Semantic | `Document` → `Cmd` | `SemanticError` |
+| Schema | `Value` → `CmdConfig` | `SchemaError` |
+| Semantic | `CmdConfig` → `Cmd` | `SemanticError` |
 | Invocation | `Cmd` + EXTRA → argv | `AbsorbedExtra` |
 
 Put a check in the schema stage if it concerns only the shape of the document:
@@ -74,8 +74,9 @@ Options are emitted in file order. Both crates therefore enable `preserve_order`
 invalid `Cmd` cannot be constructed. Only the check on the first EXTRA argument
 after a final spread waits for `Cmd::arguments`.
 
-- `document.rs`: the schema. Structure only. `Table` and `Array` require those
-  forms, because derived structs also accept arrays. Hand-written visitors keep
+- `config.rs`: the schema, `CmdConfig`. Structure only. `Table` and `Array`
+  require those forms for the root and `style`, because derived structs also
+  accept arrays. Hand-written visitors keep
   serde internals out of messages; do not use `#[serde(untagged)]`.
 - `cmd.rs`: the semantic conversion, in order: `command`, file style, options in
   file order, `args`, and the spread rule. Also assembles the output.
@@ -94,7 +95,7 @@ option must have a `value` key, and arrays cannot contain null.
 Errors are structured and carry the configuration path (`opts.versions[1]`).
 Preserve those diagnostics when adding keys.
 
-**Adding a style key means touching these places:** `style.rs`, `document.rs` (a
+**Adding a style key means touching these places:** `style.rs`, `config.rs` (a
 per-option override is a field of `Styled`), `expand.rs`, the integration tests,
 and the README tables. A file-wide value that needs validation is also checked in
 `cmd.rs`. Keep model fields private and matches exhaustive.

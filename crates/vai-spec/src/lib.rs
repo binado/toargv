@@ -28,7 +28,7 @@
 #![warn(missing_docs)]
 
 mod cmd;
-mod document;
+mod config;
 /// Errors returned by specification parsing and expansion.
 pub mod error;
 mod expand;

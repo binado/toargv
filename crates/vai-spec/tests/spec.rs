@@ -337,8 +337,8 @@ fn the_document_must_be_a_table() {
 #[test]
 fn containers_must_have_the_right_type() {
     for (value, path, expected) in [
-        (json!({"opts": []}), "opts", "a table"),
-        (json!({"opts": [{"xx": 1}]}), "opts", "a table"),
+        (json!({"opts": []}), "opts", "a map"),
+        (json!({"opts": [{"xx": 1}]}), "opts", "a map"),
         (json!({"style": true}), "style", "a table"),
         (json!({"style": ["x"]}), "style", "a table"),
         (

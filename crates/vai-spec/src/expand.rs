@@ -1,4 +1,4 @@
-use crate::document::{Leaf, Opt, Scalar};
+use crate::config::{Leaf, Opt, Scalar};
 use crate::style::{Assign, BoolStyle, Flag, ListStyle, Style};
 use crate::{SemanticError, path};
 

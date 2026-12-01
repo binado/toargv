@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::document::{Array, Document, Scalar, Table};
+use crate::config::{Array, CmdConfig, Scalar, Table};
 use crate::expand::{Group, expand};
 use crate::{AbsorbedExtra, Error, SemanticError, path};
 
@@ -19,8 +19,8 @@ impl Cmd {
     /// Builds a command from a document, checking its schema and then its
     /// values. Every option is expanded here.
     pub fn from_value(value: &Value) -> Result<Self, Error> {
-        let document = Document::from_value(value)?;
-        Ok(Self::try_from(document)?)
+        let config = CmdConfig::from_value(value)?;
+        Ok(Self::try_from(config)?)
     }
 
     /// Returns the configured program and its leading arguments, or an empty
@@ -64,24 +64,25 @@ impl Cmd {
     }
 }
 
-impl TryFrom<Document> for Cmd {
+impl TryFrom<CmdConfig> for Cmd {
     type Error = SemanticError;
 
-    fn try_from(document: Document) -> Result<Self, SemanticError> {
-        let command = command(document.command)?;
+    fn try_from(config: CmdConfig) -> Result<Self, SemanticError> {
+        let command = command(config.command)?;
 
-        let Table(style) = document.style.unwrap_or_default();
+        let Table(style) = config.style.unwrap_or_default();
         if let Some(list) = &style.list {
             list.validate("style.list")?;
         }
 
-        let Table(opts) = document.opts.unwrap_or_default();
-        let opts = opts
+        let opts = config
+            .opts
+            .unwrap_or_default()
             .into_iter()
             .filter_map(|(key, opt)| expand(key, &opt, &style).transpose())
             .collect::<Result<Vec<_>, _>>()?;
 
-        let args = positionals(document.args)?;
+        let args = positionals(config.args)?;
         let separator = style.separator.unwrap_or_default();
         if !separator
             && let Some(Group::Spread { key, .. }) = opts.last()
