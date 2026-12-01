@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::Parser;
+use clap::builder::{OsStringValueParser, TypedValueParser};
 
 use crate::load::Format;
 
@@ -11,12 +12,11 @@ use crate::load::Format;
     name = "toargv",
     version,
     about = "Turn a TOML or JSON file into a command line",
-    override_usage = "toargv [CONFIG] [--format <FORMAT>] \
-        [--check | --run | --exec <PROGRAM> [-n]] [-- <EXTRA>...]"
+    override_usage = "toargv <CONFIG> [--format <FORMAT>] \
+        [--check | --exec[=<PROGRAM>] [-n]] [-- <EXTRA>...]"
 )]
 pub struct Cli {
     /// TOML or JSON file describing the command, or `-` for standard input
-    #[arg(env = "KNF_CONFIG_PATH", hide_env_values = true)]
     pub config: PathBuf,
 
     /// Configuration format, overriding the file extension
@@ -24,18 +24,19 @@ pub struct Cli {
     pub format: Option<Format>,
 
     /// Validate the configuration and extra arguments, printing nothing
-    #[arg(long, short = 'c', conflicts_with_all = ["dry_run", "exec", "run"])]
+    #[arg(long, short = 'c', conflicts_with_all = ["dry_run", "exec"])]
     pub check: bool,
 
-    // clap waives dry_run's `requires` when exec conflicts with a present flag, so
-    // the dry_run conflict must be explicit or `--run -n` would run the command.
-    /// Run the configuration's `command`
-    #[arg(long, conflicts_with_all = ["dry_run", "exec"])]
-    pub run: bool,
-
-    /// Program to run with the arguments, if the configuration has no `command`
-    #[arg(long, short = 'e', value_name = "PROGRAM")]
-    pub exec: Option<OsString>,
+    /// Run the configuration's `command`, or PROGRAM if it sets none
+    // The value must be attached, or a bare --exec would consume CONFIG.
+    #[arg(
+        long,
+        value_name = "PROGRAM",
+        num_args = 0..=1,
+        require_equals = true,
+        value_parser = OsStringValueParser::new().try_map(nonempty_program)
+    )]
+    pub exec: Option<Option<OsString>>,
 
     /// Print the --exec command instead of running it
     #[arg(short = 'n', long, requires = "exec")]
@@ -51,17 +52,17 @@ pub struct Cli {
 pub enum Mode<'a> {
     /// Validate expansion without producing output.
     Check,
-    /// Render the command as shell syntax without executing a process.
-    Print {
-        /// Program to print ahead of the arguments for a dry run.
+    /// Render the command, or only its arguments, as shell syntax.
+    Print,
+    /// Render what [`Mode::Exec`] would execute as shell syntax.
+    DryRun {
+        /// Program to print in place of the configuration's command.
         program: Option<&'a OsString>,
     },
-    /// Execute the configuration's own command.
-    Run,
-    /// Execute a program with the arguments appended.
+    /// Execute the command.
     Exec {
-        /// Program receiving the arguments.
-        program: &'a OsString,
+        /// Program to execute in place of the configuration's command.
+        program: Option<&'a OsString>,
     },
 }
 
@@ -71,16 +72,22 @@ impl Cli {
         if self.check {
             return Mode::Check;
         }
-        if self.run {
-            return Mode::Run;
+        let Some(program) = &self.exec else {
+            return Mode::Print;
+        };
+        let program = program.as_ref();
+        if self.dry_run {
+            Mode::DryRun { program }
+        } else {
+            Mode::Exec { program }
         }
+    }
+}
 
-        match &self.exec {
-            Some(program) if !self.dry_run => Mode::Exec { program },
-            // clap rejects --dry-run without --exec.
-            program => Mode::Print {
-                program: program.as_ref(),
-            },
-        }
+fn nonempty_program(program: OsString) -> Result<OsString, &'static str> {
+    if program.is_empty() {
+        Err("the program cannot be empty")
+    } else {
+        Ok(program)
     }
 }

@@ -40,7 +40,7 @@ pub enum Error {
     MissingFormat(PathBuf),
 
     /// Both the configuration and the caller name a program.
-    #[error("--exec cannot be used when the configuration sets `command`; use --run instead")]
+    #[error("--exec=PROGRAM cannot be used when the configuration sets `command`")]
     CommandConflict,
 
     /// A child process could not be started.
@@ -54,7 +54,7 @@ pub enum Error {
     },
 
     /// Process execution was requested without a command.
-    #[error("no command to run: set `command` in the configuration")]
+    #[error("no command to run: set `command` in the configuration, or pass --exec=PROGRAM")]
     MissingCommand,
 
     /// An argument cannot be represented as safe shell syntax.

@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::process::{self, ExitStatus};
 
 use clap::Parser;
@@ -23,16 +24,21 @@ fn run(cli: Cli) -> Result<Option<ExitStatus>, toargv::Error> {
 
     match cli.mode() {
         Mode::Check => Ok(None),
-        Mode::Print { program } => {
-            let argv = full_argv(&command_prefix(&spec, program)?, &arguments);
-            println!("{}", render_shell(&argv)?);
-            Ok(None)
+        Mode::Print => print(&command_prefix(&spec, None)?, &arguments),
+        Mode::DryRun { program } => {
+            let prefix = command_prefix(&spec, program)?;
+            if prefix.is_empty() {
+                return Err(toargv::Error::MissingCommand);
+            }
+            print(&prefix, &arguments)
         }
-        Mode::Run => execute(&command_prefix(&spec, None)?, &arguments).map(Some),
-        Mode::Exec { program } => {
-            execute(&command_prefix(&spec, Some(program))?, &arguments).map(Some)
-        }
+        Mode::Exec { program } => execute(&command_prefix(&spec, program)?, &arguments).map(Some),
     }
+}
+
+fn print(prefix: &[OsString], arguments: &[String]) -> Result<Option<ExitStatus>, toargv::Error> {
+    println!("{}", render_shell(&full_argv(prefix, arguments))?);
+    Ok(None)
 }
 
 fn exit_code(status: ExitStatus) -> i32 {

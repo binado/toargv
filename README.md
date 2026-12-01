@@ -28,7 +28,7 @@ Print the command, or run it:
 ```console
 $ toargv build.toml
 external-cli build --versions '1,2,3' --verbose -- in.txt out.txt
-$ toargv build.toml --run
+$ toargv build.toml --exec
 ```
 
 ## Installation
@@ -80,7 +80,7 @@ and dashes are not converted. Keys cannot be empty or start with `-`.
 | String or number | The flag and the value. An empty string is kept. |
 | Boolean | Depends on the `bool` style. |
 | Array of strings, numbers, and booleans | Depends on the `list` style. Booleans become `true` or `false`. |
-| Empty array or null | Nothing. |
+| Empty array or null | Nothing, under any style. |
 | Table, nested array, or null inside an array | Error. |
 
 TOML dates and times are strings. Non-finite TOML floats are errors.
@@ -127,18 +127,17 @@ error for any other EXTRA argument, or for `args`, to follow it directly.
 ## Usage
 
 ```text
-toargv [CONFIG] [--format toml|json] [--check | --run | --exec PROGRAM [-n]] [-- EXTRA...]
+toargv <CONFIG> [--format toml|json] [--check | --exec[=PROGRAM] [-n]] [-- EXTRA...]
 ```
 
-- `CONFIG` is a path, or `-` for standard input. If omitted, `KNF_CONFIG_PATH`
-  is used.
+- `CONFIG` is a path, or `-` for standard input.
 - `--format` overrides the case-sensitive `.toml` or `.json` extension. It is
   required for `-` and for paths without an extension, such as `<(command)`.
 - With no mode option, the command is printed as shell syntax. Without `command`
   in the file, only the arguments are printed.
-- `--run` runs the file's `command`, which must be present.
-- `-e`, `--exec PROGRAM` runs `PROGRAM` with the arguments. It is an error if the
-  file sets `command`.
+- `--exec` runs the file's `command`, which must be present.
+- `--exec=PROGRAM` runs `PROGRAM` with the arguments. It is an error if the file
+  sets `command`. The `=` is required.
 - `-n`, `--dry-run` prints the `--exec` command instead of running it.
 - `-c`, `--check` validates the file and EXTRA without printing anything.
 - Everything after `--` is EXTRA, passed through unchanged.
@@ -150,34 +149,32 @@ quoted for a shell, so pasting it reproduces the same arguments.
 Printed output contains every value in the file. Keep secrets out of it, and out
 of argument lists in general, which other processes can read.
 
-## Layering with knf
+## Generated configurations
 
-toargv reads one resolved document. Use [knf](https://github.com/binado/knf) to
-merge a base file with case files, override values, and resolve references:
+toargv reads one complete document. It does not merge files, override values, or
+interpolate. Any program that writes TOML or JSON can supply the document, through
+standard input or a path:
 
 ```sh
-# run a case
-knf base.toml case.toml --exec -- toargv --run
-
-# print it (bash and zsh)
-toargv <(knf base.toml case.toml) --format toml
-
-# drop an option
-knf base.toml -c opts.output=false --exec -- toargv
-
-# replace the positional arguments
-knf base.toml -c 'args=["x"]' --exec -- toargv
+generate | toargv - --format json
+toargv <(generate) --format json --exec   # bash and zsh
 ```
 
-`toargv --run -- EXTRA` appends one-off arguments after the options.
+Programs run from `-` inherit the consumed standard input; use a path if they
+need to read it. A shell ignores the exit status of `<(generate)`, and empty TOML
+is a valid document, so check that the generator succeeded where it matters.
 
-- **Removing an option:** knf cannot delete keys, and TOML has no null, so set
-  the option to `false`. This works for any option under the default
-  `bool = "flag"`. Under `negate` or `value`, `false` emits something; use `[]`
-  instead, which always emits nothing.
-- **Arrays:** knf replaces arrays, including `args`, instead of appending.
-- **Order:** options follow file order. Formatters that sort keys change the
-  resulting command.
+For example, with [knf](https://github.com/binado/knf) to merge a base file with a
+case file:
+
+```sh
+toargv <(knf base.toml case.toml) --format toml --exec
+```
+
+To drop an option inherited from a base file, set it to `[]`, which emits nothing
+under any style. `false` also works under the default `bool = "flag"`.
+
+Options follow file order, so a formatter that sorts keys changes the command.
 
 ## Migrating from 0.1
 
@@ -192,13 +189,13 @@ unchanged, and placeholders are not expanded. Move the template into the file:
 | `'{*files:--file}'` | `opts.file = [...]` |
 | `--files '{files...}'` | `opts.files = [...]` with `list = "spread"` |
 | `'{input}'` | An element of `args` |
-| `'{jobs:-4}'` | `opts.jobs = 4` in a base file, overridden with knf |
-| `'{dir}/{name}.txt'` | `"${dir}/${name}.txt"` with `knf -i --with values.toml` |
-| `--exec program -- sub` | `command = ["program", "sub"]` and `--run` |
+| `'{jobs:-4}'` | `opts.jobs = 4` |
+| `'{dir}/{name}.txt'` | The complete string |
+| `--exec program -- sub` | `command = ["program", "sub"]` and `--exec` |
+| `--exec program` | `--exec=program` |
 
 Values other than `command`, `opts`, `args`, and `style` are no longer allowed at
-the top level. Keep them in a separate file and refer to them with knf's
-`--with`.
+the top level. The `-e` short option is removed.
 
 ## License
 

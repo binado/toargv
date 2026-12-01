@@ -14,7 +14,7 @@ categories = ["command-line-utilities", "config"]
 
 [dependencies]
 toargv-spec.workspace = true
-clap = { version = "4.5", features = ["derive", "env"] }
+clap = { version = "4.5", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 shlex = "2.0"
 thiserror = "2.0"

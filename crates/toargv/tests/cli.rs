@@ -4,10 +4,9 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-/// Builds an invocation isolated from a surrounding `knf --exec`.
 fn command(arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_toargv"));
-    command.args(arguments).env_remove("KNF_CONFIG_PATH");
+    command.args(arguments);
     command
 }
 
@@ -108,8 +107,8 @@ fn extra_goes_before_the_separator_and_is_not_consumed() {
     let (_directory, config) = fixture(README);
 
     assert_stdout(
-        toargv(&[&config, "--", "--check", "-n", "--run", "{x}"]),
-        "external-cli build --versions '1,2,3' --verbose --check -n --run '{x}' -- in.txt out.txt\n",
+        toargv(&[&config, "--", "--check", "-n", "--exec", "{x}"]),
+        "external-cli build --versions '1,2,3' --verbose --check -n --exec '{x}' -- in.txt out.txt\n",
     );
 }
 
@@ -120,7 +119,7 @@ fn invalid_specs_report_the_path() {
     for arguments in [
         vec![&*config],
         vec![&*config, "--check"],
-        vec![&*config, "--run"],
+        vec![&*config, "--exec"],
     ] {
         assert_failure(toargv(&arguments), 1, "opts.versions[1]");
     }
@@ -141,11 +140,14 @@ fn conflicting_modes_are_usage_errors() {
     let (_directory, config) = fixture("");
 
     for flags in [
-        &["--check", "--exec", "true"][..],
-        &["--check", "-n", "--exec", "true"],
-        &["--check", "--run"],
-        &["--run", "--exec", "true"],
-        &["--run", "-n"],
+        &["--check", "--exec=true"][..],
+        &["--check", "-n", "--exec=true"],
+        &["--check", "--exec"],
+        &["--check", "-n"],
+        &["--exec="],
+        // PROGRAM must be attached to --exec.
+        &["--exec", "true"],
+        &["-n", "--exec", "true"],
         &["-n"],
     ] {
         let mut arguments = vec![&*config];
@@ -155,39 +157,39 @@ fn conflicting_modes_are_usage_errors() {
 }
 
 #[test]
-fn run_requires_a_command() {
+fn exec_requires_a_command() {
     let (_directory, config) = fixture(OPTS);
 
-    assert_failure(toargv(&[&config, "--run"]), 1, "set `command`");
+    assert_failure(toargv(&[&config, "--exec"]), 1, "set `command`");
 }
 
 #[cfg(unix)]
 #[test]
-fn run_preserves_argument_boundaries() {
+fn exec_preserves_argument_boundaries() {
     let (_directory, config) = fixture(PRINT_ARGV);
 
     assert_stdout(
-        toargv(&[&config, "--run", "--", "ex tra"]),
+        toargv(&[&config, "--exec", "--", "ex tra"]),
         "<--name>\n<a;b>\n<--empty>\n<>\n<ex tra>\n<two words>\n<$HOME>\n",
     );
 }
 
 #[cfg(unix)]
 #[test]
-fn run_propagates_exit_codes_and_signals() {
+fn exec_propagates_exit_codes_and_signals() {
     let (_directory, exit) = fixture("command = [\"sh\", \"-c\", \"exit 7\"]");
     let (_directory, signal) = fixture("command = [\"sh\", \"-c\", \"kill -TERM $$\"]");
 
-    assert_eq!(toargv(&[&exit, "--run"]).status.code(), Some(7));
-    assert_eq!(toargv(&[&signal, "--run"]).status.code(), Some(128 + 15));
+    assert_eq!(toargv(&[&exit, "--exec"]).status.code(), Some(7));
+    assert_eq!(toargv(&[&signal, "--exec"]).status.code(), Some(128 + 15));
 }
 
 #[test]
-fn run_reports_a_missing_program() {
+fn exec_reports_a_missing_program() {
     let (_directory, config) = fixture("command = [\"toargv-no-such-program\"]");
 
     assert_failure(
-        toargv(&[&config, "--run"]),
+        toargv(&[&config, "--exec"]),
         1,
         "failed to execute `toargv-no-such-program`",
     );
@@ -195,21 +197,21 @@ fn run_reports_a_missing_program() {
 
 #[cfg(unix)]
 #[test]
-fn exec_passes_arguments_without_shell_splitting() {
+fn exec_program_preserves_argument_boundaries() {
     let (_directory, config) = fixture("args = [\"two words\", \"$HOME\"]");
 
     assert_stdout(
-        toargv(&[&config, "--exec", "printf", "--", "<%s>\n"]),
+        toargv(&[&config, "--exec=printf", "--", "<%s>\n"]),
         "<two words>\n<$HOME>\n",
     );
 }
 
 #[cfg(unix)]
 #[test]
-fn exec_propagates_the_child_exit_code() {
+fn exec_program_propagates_the_child_exit_code() {
     let (_directory, config) = fixture("[opts]\nc = \"exit 7\"\n");
 
-    assert_eq!(toargv(&[&config, "--exec", "sh"]).status.code(), Some(7));
+    assert_eq!(toargv(&[&config, "--exec=sh"]).status.code(), Some(7));
 }
 
 #[test]
@@ -217,20 +219,20 @@ fn dry_run_prints_the_exec_command() {
     let (_directory, config) = fixture(OPTS);
 
     assert_stdout(
-        toargv(&[&config, "-n", "--exec", "my program"]),
+        toargv(&[&config, "-n", "--exec=my program"]),
         "'my program' --name 'a b' 'two words'\n",
     );
 }
 
 #[test]
-fn exec_conflicts_with_a_configured_command() {
+fn exec_program_conflicts_with_a_configured_command() {
     let (_directory, config) = fixture(README);
 
     for arguments in [
-        vec![&*config, "--exec", "true"],
-        vec![&*config, "-n", "--exec", "true"],
+        vec![&*config, "--exec=true"],
+        vec![&*config, "-n", "--exec=true"],
     ] {
-        assert_failure(toargv(&arguments), 1, "--exec cannot be used");
+        assert_failure(toargv(&arguments), 1, "--exec=PROGRAM cannot be used");
     }
 }
 
@@ -262,18 +264,32 @@ fn extensionless_paths_require_a_format() {
 }
 
 #[test]
-fn config_falls_back_to_the_knf_environment_variable() {
-    let (_directory, from_env) = fixture("[opts]\nsource = \"env\"\n");
-    let (_directory, explicit) = fixture("[opts]\nsource = \"explicit\"\n");
-    let run = |arguments: &[&str]| {
-        command(arguments)
-            .env("KNF_CONFIG_PATH", &from_env)
-            .output()
-            .unwrap()
-    };
-
-    assert_stdout(run(&[]), "--source env\n");
-    assert_stdout(run(&["--", "extra"]), "--source env extra\n");
-    assert_stdout(run(&[&explicit]), "--source explicit\n");
+fn config_is_required() {
     assert_eq!(toargv(&[]).status.code(), Some(2));
+    assert_eq!(toargv(&["--exec"]).status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_does_not_consume_the_config() {
+    let (_directory, config) = fixture("command = [\"echo\", \"ok\"]");
+
+    assert_stdout(toargv(&["--exec", &config]), "ok\n");
+}
+
+#[test]
+fn dry_run_prints_the_configured_command() {
+    let (_directory, config) = fixture("command = [\"missing-program\"]\nargs = [\"a b\"]");
+
+    assert_stdout(
+        toargv(&[&config, "--exec", "-n"]),
+        "missing-program 'a b'\n",
+    );
+}
+
+#[test]
+fn dry_run_requires_a_command() {
+    let (_directory, config) = fixture(OPTS);
+
+    assert_failure(toargv(&[&config, "--exec", "-n"]), 1, "set `command`");
 }

@@ -34,8 +34,9 @@ Two crates, split by whether they touch the outside world:
   spawning, exit-code mapping, and shell rendering. Re-exports the spec library as
   `toargv::spec` so callers see one surface.
 
-toargv reads one resolved document. Merging, overrides, and interpolation belong to
-knf; do not add them here.
+toargv reads one complete document. Merging, overrides, and interpolation are out of
+scope. It works with any generator through standard input and `--format`; do not add
+behavior specific to one tool.
 
 ### The pipeline
 
@@ -80,24 +81,24 @@ exhaustive.
 One flat command, no subcommands (`cli.rs`):
 
 ```text
-toargv [CONFIG] [--format toml|json] [--check | --run | --exec PROGRAM [-n]] [-- EXTRA...]
+toargv <CONFIG> [--format toml|json] [--check | --exec[=PROGRAM] [-n]] [-- EXTRA...]
 ```
 
 `--` separates EXTRA, which is passed through unchanged; clap must not consume flags
-after it. `--exec` consumes exactly one program. CONFIG falls back to
-`KNF_CONFIG_PATH`.
+after it. `--exec` takes its program only with `=`, so a bare `--exec` cannot consume
+CONFIG.
 
 All modes load and expand once, then use `Cli::mode`:
 
 - default prints the full command, or only the arguments without `command`;
 - `--check` expands silently;
-- `--run` spawns the file's `command`, which must be set;
-- `--exec PROGRAM` spawns the program, and conflicts with `command`;
-- `-n --exec PROGRAM` prints that command instead.
+- `--exec` spawns the file's `command`, which must be set;
+- `--exec=PROGRAM` spawns the program, and conflicts with `command`;
+- `-n` prints what `--exec` would spawn, and fails when it has nothing to spawn.
 
 Do not re-read raw CLI booleans in `main.rs`; resolve combinations in `Cli::mode`.
-clap waives `requires` when the required flag conflicts with a present one, so every
-new mode must conflict with `--dry-run` explicitly.
+clap waives `requires` when the required flag conflicts with a present one, so any
+flag conflicting with `--exec` must also conflict with `--dry-run`.
 
 ### Output modes and the shell
 
@@ -117,8 +118,7 @@ supplies the prefix for both.
 Tests are integration tests under `tests/`, not `#[cfg(test)]` modules in `src/`.
 Pure tests cover validation and expansion through public APIs and assert error paths.
 CLI tests spawn the real binary with `env!(\"CARGO_BIN_EXE_toargv\")` and tempfile configs, covering
-argv boundaries, output, errors, exit statuses, and clap separation. The CLI test
-helper removes `KNF_CONFIG_PATH` so a surrounding `knf --exec` cannot supply a config.
+argv boundaries, output, errors, exit statuses, and clap separation.
 
 ## Documentation
 
