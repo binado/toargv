@@ -1,137 +1,135 @@
-use indexmap::IndexMap;
-use serde::Deserialize;
-use serde_json::{Map, Value};
-use serde_path_to_error::Segment;
+use serde_json::Value;
 
-use crate::expand::ToArgv;
-use crate::opt::{Opt, Positional};
-use crate::style::Style;
-use crate::{Error, path};
+use crate::document::{Array, Document, Scalar, Table};
+use crate::expand::{Group, expand};
+use crate::{AbsorbedExtra, Error, SemanticError, path};
 
 /// A command specification that can be expanded into an argument vector.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Cmd {
-    command: Option<Vec<String>>,
-    opts: Option<IndexMap<String, Opt>>,
-    args: Option<Vec<Positional>>,
-    style: Option<Style>,
+    /// Empty if the document sets no command.
+    command: Vec<String>,
+    /// Options that emit nothing have no group.
+    opts: Vec<Group>,
+    /// The separator, if one is written, and the positional arguments.
+    after_extra: Vec<String>,
 }
 
 impl Cmd {
-    /// Loads a document, checking its shape and field types.
+    /// Builds a command from a document, checking its schema and then its
+    /// values. Every option is expanded here.
     pub fn from_value(value: &Value) -> Result<Self, Error> {
-        let root = value.as_object().ok_or(Error::NotATable)?;
-        check_keys(root, "", &["command", "opts", "args", "style"])?;
-        match root.get("style") {
-            Some(Value::Object(style)) => {
-                check_keys(style, "style", &["list", "bool", "assign", "separator"])?;
-            }
-            Some(Value::Null) | None => {}
-            Some(_) => return Err(Error::invalid("style", "expected a table")),
-        }
-        if let Some(opts) = root.get("opts").and_then(Value::as_object) {
-            for (key, value) in opts {
-                if let Some(styled) = value.as_object() {
-                    check_keys(
-                        styled,
-                        &path::child("opts", key),
-                        &["value", "list", "bool", "assign", "flag"],
-                    )?;
-                }
-            }
-        }
-
-        serde_path_to_error::deserialize(value).map_err(|error| {
-            let mut location = String::new();
-            for segment in error.path() {
-                location = match segment {
-                    Segment::Map { key } => path::child(&location, key),
-                    Segment::Seq { index } => path::index(&location, *index),
-                    Segment::Enum { .. } | Segment::Unknown => location,
-                };
-            }
-            Error::invalid(location, error.into_inner().to_string())
-        })
+        let document = Document::from_value(value)?;
+        Ok(Self::try_from(document)?)
     }
 
     /// Returns the configured program and its leading arguments, or an empty
     /// slice if the document sets no command.
     pub fn command(&self) -> &[String] {
-        self.command.as_deref().unwrap_or_default()
+        &self.command
     }
 
-    /// Expands the options, extra arguments, optional separator, and positional
-    /// arguments. Also validates the configured command prefix.
-    pub fn arguments(&self, extra: &[String]) -> Result<Vec<String>, Error> {
-        let mut argv = Vec::new();
-        self.append_to(extra, &mut argv)?;
-        Ok(argv)
+    /// Returns the options, extra arguments, optional separator, and positional
+    /// arguments.
+    ///
+    /// Fails if the last option is a spread list and the first extra argument
+    /// does not start with `-`.
+    pub fn arguments(&self, extra: &[String]) -> Result<Vec<String>, AbsorbedExtra> {
+        if let Some(Group::Spread { key, .. }) = self.opts.last()
+            && let Some(next) = extra.first()
+            && !next.starts_with('-')
+        {
+            return Err(AbsorbedExtra {
+                path: path::child("opts", key),
+                next: next.clone(),
+            });
+        }
+
+        Ok(self
+            .opts
+            .iter()
+            .flat_map(Group::tokens)
+            .chain(extra)
+            .chain(&self.after_extra)
+            .cloned()
+            .collect())
     }
 
-    /// Expands the full argument vector, including the configured command prefix.
-    pub fn to_argv(&self, extra: &[String]) -> Result<Vec<String>, Error> {
-        let mut argv = self.command().to_vec();
-        self.append_to(extra, &mut argv)?;
+    /// Returns the full argument vector: [`command`](Self::command) followed by
+    /// [`arguments`](Self::arguments).
+    pub fn to_argv(&self, extra: &[String]) -> Result<Vec<String>, AbsorbedExtra> {
+        let mut argv = self.command.clone();
+        argv.extend(self.arguments(extra)?);
         Ok(argv)
     }
 }
 
-impl ToArgv<&[String]> for Cmd {
-    type Output = ();
+impl TryFrom<Document> for Cmd {
+    type Error = SemanticError;
 
-    fn append_to(&self, extra: &[String], argv: &mut Vec<String>) -> Result<(), Error> {
-        match self.command.as_deref() {
-            Some([]) => return Err(Error::invalid("command", "the command cannot be empty")),
-            Some([program, ..]) if program.is_empty() => {
-                return Err(Error::invalid("command[0]", "the program cannot be empty"));
-            }
-            _ => {}
+    fn try_from(document: Document) -> Result<Self, SemanticError> {
+        let command = command(document.command)?;
+
+        let Table(style) = document.style.unwrap_or_default();
+        if let Some(list) = &style.list {
+            list.validate("style.list")?;
         }
 
-        let default = Style::default();
-        let style = self.style.as_ref().unwrap_or(&default);
-        let args = self.args.as_deref().unwrap_or_default();
-        let separator = style.separator.unwrap_or_default() && !args.is_empty();
-        let mut trailing_spread = None;
-        for (key, opt) in self.opts.iter().flatten() {
-            if let Some(spread) = opt.append_to((key, style), argv)? {
-                trailing_spread = spread.then_some(key);
-            }
-        }
+        let Table(opts) = document.opts.unwrap_or_default();
+        let opts = opts
+            .into_iter()
+            .filter_map(|(key, opt)| expand(key, &opt, &style).transpose())
+            .collect::<Result<Vec<_>, _>>()?;
 
-        if let Some(key) = trailing_spread {
-            let absorbed = match args.first() {
-                Some(first) if !separator => Some(first.to_string()),
-                _ => extra.first().filter(|next| !next.starts_with('-')).cloned(),
-            };
-            if let Some(next) = absorbed {
-                return Err(Error::UnboundedSpread {
-                    path: path::child("opts", key),
-                    next,
-                });
-            }
+        let args = positionals(document.args)?;
+        let separator = style.separator.unwrap_or_default();
+        if !separator
+            && let Some(Group::Spread { key, .. }) = opts.last()
+            && let Some(next) = args.first()
+        {
+            return Err(SemanticError::UnboundedSpread {
+                path: path::child("opts", key),
+                next: next.clone(),
+            });
         }
+        let separator = (separator && !args.is_empty()).then(|| "--".to_owned());
 
-        argv.extend_from_slice(extra);
-        if separator {
-            argv.push("--".to_owned());
-        }
-        argv.extend(args.iter().map(ToString::to_string));
-        Ok(())
+        Ok(Self {
+            command,
+            opts,
+            after_extra: separator.into_iter().chain(args).collect(),
+        })
     }
 }
 
-fn check_keys(
-    table: &Map<String, Value>,
-    path: &str,
-    expected: &'static [&'static str],
-) -> Result<(), Error> {
-    match table.keys().find(|key| !expected.contains(&key.as_str())) {
-        Some(key) => Err(Error::UnknownKey {
-            path: path::child(path, key),
-            expected,
-        }),
-        None => Ok(()),
+fn command(command: Option<Array<String>>) -> Result<Vec<String>, SemanticError> {
+    let Some(Array(command)) = command else {
+        return Ok(Vec::new());
+    };
+    match command.first() {
+        None => Err(SemanticError::invalid(
+            "command",
+            "the command cannot be empty",
+        )),
+        Some(program) if program.is_empty() => Err(SemanticError::invalid(
+            "command[0]",
+            "the program cannot be empty",
+        )),
+        Some(_) => Ok(command),
     }
+}
+
+fn positionals(args: Option<Array<Scalar>>) -> Result<Vec<String>, SemanticError> {
+    args.map(|Array(args)| args)
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .map(|(index, arg)| match arg {
+            Scalar::String(_) | Scalar::Number(_) => Ok(arg.to_string()),
+            Scalar::Bool(_) => Err(SemanticError::invalid(
+                path::index("args", index),
+                "expected a string or number",
+            )),
+        })
+        .collect()
 }

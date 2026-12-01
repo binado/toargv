@@ -1,6 +1,7 @@
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use thiserror::Error as ThisError;
+
+use crate::SemanticError;
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -8,7 +9,19 @@ pub(crate) enum ListStyle {
     #[default]
     Repeat,
     Spread,
-    Join(#[serde(deserialize_with = "nonempty")] String),
+    Join(String),
+}
+
+impl ListStyle {
+    pub(crate) fn validate(&self, path: &str) -> Result<(), SemanticError> {
+        match self {
+            Self::Join(separator) if separator.is_empty() => Err(SemanticError::invalid(
+                path,
+                "the join separator cannot be empty",
+            )),
+            Self::Repeat | Self::Spread | Self::Join(_) => Ok(()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -29,8 +42,7 @@ pub(crate) enum Assign {
 }
 
 /// A validated option flag.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(try_from = "String")]
+#[derive(Debug)]
 pub(crate) struct Flag(String);
 
 #[derive(Debug, ThisError)]
@@ -81,12 +93,4 @@ pub(crate) struct Style {
     pub(crate) bool: Option<BoolStyle>,
     pub(crate) assign: Option<Assign>,
     pub(crate) separator: Option<bool>,
-}
-
-fn nonempty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    let separator = String::deserialize(deserializer)?;
-    if separator.is_empty() {
-        return Err(D::Error::custom("the join separator cannot be empty"));
-    }
-    Ok(separator)
 }

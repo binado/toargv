@@ -38,6 +38,22 @@ fn preserves_key_order_in_both_formats() {
 }
 
 #[test]
+fn styled_toml_subtables_keep_file_order() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    fs::write(
+        &path,
+        "[opts.zeta]\nvalue = 1\n[opts.alpha]\nvalue = 2\nassign = 'equals'\n[opts.mid]\nvalue = 3\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        load_cmd(&path, None).unwrap().arguments(&[]).unwrap(),
+        ["--zeta", "1", "--alpha=2", "--mid", "3"]
+    );
+}
+
+#[test]
 fn format_overrides_the_extension() {
     let directory = tempdir().unwrap();
     for name in ["config", "config.yaml", "config.toml"] {

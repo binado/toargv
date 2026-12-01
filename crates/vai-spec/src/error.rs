@@ -1,27 +1,49 @@
-use thiserror::Error;
+use thiserror::Error as ThisError;
 
-/// An invalid command specification or argument-expansion failure.
+/// A document that does not describe a command, by the stage that rejected it.
+///
+/// The schema of the whole document is checked first, so a [`SemanticError`]
+/// means the schema is valid.
 ///
 /// Paths name the offending configuration value, such as `opts.versions[1]`.
-#[derive(Clone, Debug, Eq, Error, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, ThisError)]
 pub enum Error {
-    /// The document is not a table.
-    #[error("the configuration must be a table")]
-    NotATable,
+    /// The document has the wrong shape.
+    #[error(transparent)]
+    Schema(#[from] SchemaError),
 
-    /// A table with a fixed schema contains an unknown key.
-    #[error("unknown key `{path}`; expected one of: {}", expected.join(", "))]
-    UnknownKey {
-        /// Path of the unknown key.
-        path: String,
-        /// Keys the containing table accepts.
-        expected: &'static [&'static str],
-    },
+    /// A value of the right shape cannot be used.
+    #[error(transparent)]
+    Semantic(#[from] SemanticError),
+}
 
+/// A value has the wrong type, a required key is missing, or a table with a
+/// fixed schema has an unknown key.
+#[derive(Clone, Debug, Eq, PartialEq, ThisError)]
+#[error("{}", describe_schema(.path, .message))]
+pub struct SchemaError {
+    /// Path of the rejected value or unknown key, or of the table missing a
+    /// key. Empty for the document itself.
+    pub path: String,
+    /// Why the value does not fit the schema.
+    pub message: String,
+}
+
+fn describe_schema(path: &str, message: &str) -> String {
+    if path.is_empty() {
+        format!("invalid configuration: {message}")
+    } else {
+        format!("invalid configuration at `{path}`: {message}")
+    }
+}
+
+/// A well-formed document that cannot be turned into a command.
+#[derive(Clone, Debug, Eq, PartialEq, ThisError)]
+pub enum SemanticError {
     /// A top-level key was placed inside `opts`.
     #[error(
         "`{path}` is not an option: move above `[opts]`, \
-         or use another key with `flag = \"--{key}\"` in its style"
+         or use another key with `flag = \"--{key}\"` in the option's table"
     )]
     MisplacedKey {
         /// Path of the misplaced key.
@@ -30,7 +52,7 @@ pub enum Error {
         key: String,
     },
 
-    /// A value has the wrong type or form.
+    /// A value cannot be used.
     #[error("invalid value at `{path}`: {message}")]
     InvalidValue {
         /// Path of the invalid value.
@@ -39,7 +61,7 @@ pub enum Error {
         message: String,
     },
 
-    /// An option key cannot be written as a flag.
+    /// An option cannot be written as a flag.
     #[error("invalid option `{path}`: {message}")]
     InvalidOption {
         /// Path of the option.
@@ -57,10 +79,10 @@ pub enum Error {
         separator: String,
     },
 
-    /// A trailing spread option would absorb the arguments after it.
+    /// A final spread option would absorb the positional arguments.
     #[error(
         "`{path}` is a spread list and would absorb the argument after it: {next:?}; \
-         set `style.separator`, or move another option after it"
+         set `style.separator`, or move an option after the spread"
     )]
     UnboundedSpread {
         /// Path of the spread option.
@@ -70,11 +92,24 @@ pub enum Error {
     },
 }
 
-impl Error {
+impl SemanticError {
     pub(crate) fn invalid(path: impl Into<String>, message: impl Into<String>) -> Self {
         Self::InvalidValue {
             path: path.into(),
             message: message.into(),
         }
     }
+}
+
+/// A final spread option would absorb the first extra argument.
+#[derive(Clone, Debug, Eq, PartialEq, ThisError)]
+#[error(
+    "`{path}` is a spread list and would absorb the extra argument after it: {next:?}; \
+     move an option after the spread, or start the extra arguments with a flag"
+)]
+pub struct AbsorbedExtra {
+    /// Path of the spread option.
+    pub path: String,
+    /// The extra argument that would be absorbed.
+    pub next: String,
 }

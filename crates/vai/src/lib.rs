@@ -26,7 +26,8 @@ pub use execute::execute;
 pub use load::{Format, load_config};
 pub use spec::Cmd;
 
-/// Loads a configuration, checking its shape and field types.
+/// Loads a configuration and builds its command, checking syntax, schema, and
+/// values in that order.
 ///
 /// See [`load_config`] for how `source` and `format` are interpreted.
 pub fn load_cmd(source: &Path, format: Option<Format>) -> Result<Cmd, Error> {

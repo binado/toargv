@@ -31,9 +31,13 @@ pub enum Error {
         message: String,
     },
 
-    /// Specification validation or argument expansion failed.
+    /// The configuration does not describe a command.
     #[error(transparent)]
     Spec(#[from] vai_spec::Error),
+
+    /// A spread option would absorb an extra argument.
+    #[error(transparent)]
+    AbsorbedExtra(#[from] vai_spec::AbsorbedExtra),
 
     /// The configuration format cannot be inferred and was not given.
     #[error("cannot infer the format of `{0}`: pass --format toml or --format json")]

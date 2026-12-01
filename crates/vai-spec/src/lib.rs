@@ -4,6 +4,10 @@
 //! command, its options, and its positional arguments. It expands into an
 //! ordered argument vector.
 //!
+//! Building one checks the document's schema, then what its values mean; see
+//! [`Error`]. Expansion can then fail only on the extra arguments; see
+//! [`AbsorbedExtra`].
+//!
 //! ```
 //! use serde_json::json;
 //! use vai_spec::Cmd;
@@ -19,18 +23,17 @@
 //!     cmd.to_argv(&[])?,
 //!     ["external-cli", "build", "--output=result.txt", "--verbose", "in.txt"]
 //! );
-//! # Ok::<(), vai_spec::Error>(())
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 #![warn(missing_docs)]
 
-/// The command specification.
-pub mod cmd;
+mod cmd;
+mod document;
 /// Errors returned by specification parsing and expansion.
 pub mod error;
 mod expand;
-mod opt;
 mod path;
 mod style;
 
 pub use cmd::Cmd;
-pub use error::Error;
+pub use error::{AbsorbedExtra, Error, SchemaError, SemanticError};

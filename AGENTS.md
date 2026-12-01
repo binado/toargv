@@ -42,8 +42,22 @@ behavior specific to one tool.
 ### The pipeline
 
 ```text
-config ──load_config──▶ Value ──Spec::from_value──▶ Spec ──arguments(extra)──▶ argv
+config ──load_config──▶ Value ──Cmd::from_value──▶ Cmd ──arguments(extra)──▶ argv
 ```
+
+`Cmd::from_value` has two stages: `Value` into the private `Document`, then
+`Document` into `Cmd`. Each stage of the pipeline has its own error:
+
+| Stage | Conversion | Error |
+|---|---|---|
+| Syntax | text → `Value` | `vai::Error::ParseConfig` |
+| Schema | `Value` → `Document` | `SchemaError` |
+| Semantic | `Document` → `Cmd` | `SemanticError` |
+| Invocation | `Cmd` + EXTRA → argv | `AbsorbedExtra` |
+
+Put a check in the schema stage if it concerns only the shape of the document:
+types, required keys, and unknown keys. Checks on what a value means belong in the
+semantic stage. The whole schema is checked before any semantic rule.
 
 Everything downstream of loading operates on `serde_json::Value`, including TOML
 input: `load.rs` converts TOML into JSON values (datetimes become strings,
@@ -54,28 +68,36 @@ paths require `--format`.
 Options are emitted in file order. Both crates therefore enable `preserve_order` on
 `serde_json`, and the CLI on `toml`. Tests use non-alphabetical keys to catch its loss.
 
-### The spec model
+### The command model
 
-`Spec::from_value` validates the whole document and resolves every option to its
-arguments, so an invalid `Spec` cannot be constructed. Only the spread guard, which
-depends on EXTRA, waits for `Spec::arguments`.
+`Cmd::from_value` validates the whole document and expands every option, so an
+invalid `Cmd` cannot be constructed. Only the check on the first EXTRA argument
+after a final spread waits for `Cmd::arguments`.
 
-- `spec.rs`: top-level schema, `command`, `opts` keys, and `args`.
-- `style.rs`: `style` schema, per-option resolution, and the `Flag` validator shared
-  by derived and overridden flags.
-- `expand.rs`: option values to arguments, output order, and the spread guard.
+- `document.rs`: the schema. Structure only. `Table` and `Array` require those
+  forms, because derived structs also accept arrays. Hand-written visitors keep
+  serde internals out of messages; do not use `#[serde(untagged)]`.
+- `cmd.rs`: the semantic conversion, in order: `command`, file style, options in
+  file order, `args`, and the spread rule. Also assembles the output.
+- `expand.rs`: validation of one option and its expansion into a group of
+  arguments. An option that emits nothing is validated all the same.
+- `style.rs`: style types, their validation, and the `Flag` validator shared by
+  derived and overridden flags.
+- `error.rs`: the schema, semantic, and invocation errors.
 - `path.rs`: configuration paths for errors.
 
 Output order is `command`, `opts`, EXTRA, optional `--`, `args`. Unknown keys are
-errors at every fixed-schema level. Null means unset for top-level and style keys.
-Style fields are deserialized one at a time so that errors carry the field's path.
+errors at every fixed-schema level. Null means unset for top-level keys, style
+keys, and style overrides. An option or `value` that is null emits nothing. A styled
+option must have a `value` key, and arrays cannot contain null.
 
 Errors are structured and carry the configuration path (`opts.versions[1]`).
 Preserve those diagnostics when adding keys.
 
-**Adding a style key means touching four places:** `style.rs`, `expand.rs`, the
-integration tests, and the README tables. Keep model fields private and matches
-exhaustive.
+**Adding a style key means touching these places:** `style.rs`, `document.rs` (a
+per-option override is a field of `Styled`), `expand.rs`, the integration tests,
+and the README tables. A file-wide value that needs validation is also checked in
+`cmd.rs`. Keep model fields private and matches exhaustive.
 
 ### The CLI surface
 

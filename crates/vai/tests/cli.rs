@@ -133,7 +133,28 @@ fn check_is_silent_and_validates_extra() {
 }
 
 #[test]
-fn check_rejects_expansion_errors() {
+fn check_rejects_a_spread_followed_by_args() {
+    let (_directory, config) =
+        fixture("args = [\"p\"]\n[opts]\nxx = { value = [1], list = 'spread' }\n");
+
+    assert_failure(vai(&[&config, "--check"]), 1, "set `style.separator`");
+}
+
+#[test]
+fn a_spread_rejects_positional_extra_in_every_mode() {
+    let (_directory, config) =
+        fixture("command = [\"missing-program\"]\n[opts]\nxx = { value = [1], list = 'spread' }\n");
+
+    for flags in [&[][..], &["--exec"], &["--exec", "-n"]] {
+        let mut arguments = vec![&*config];
+        arguments.extend(flags);
+        arguments.extend(["--", "extra"]);
+        assert_failure(vai(&arguments), 1, "start the extra arguments with a flag");
+    }
+}
+
+#[test]
+fn check_rejects_invalid_values() {
     for (config, path) in [
         ("command = []", "command"),
         ("[opts]\n\"two words\" = 1", "opts.\"two words\""),

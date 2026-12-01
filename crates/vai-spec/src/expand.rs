@@ -1,116 +1,123 @@
-use crate::opt::{Leaf, Opt, Scalar};
+use crate::document::{Leaf, Opt, Scalar};
 use crate::style::{Assign, BoolStyle, Flag, ListStyle, Style};
-use crate::{Error, path};
+use crate::{SemanticError, path};
 
-pub(crate) trait ToArgv<Context> {
-    type Output;
-
-    fn append_to(&self, context: Context, argv: &mut Vec<String>) -> Result<Self::Output, Error>;
+/// The arguments one option emits.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Group {
+    /// Arguments whose end is evident, whatever follows them.
+    Fixed(Vec<String>),
+    /// A flag and a list that would also take in the arguments after it.
+    Spread { key: String, tokens: Vec<String> },
 }
 
-impl ToArgv<(&str, &Style)> for Opt {
-    // An emitting option reports whether it was a spread.
-    type Output = Option<bool>;
-
-    fn append_to(
-        &self,
-        (key, global): (&str, &Style),
-        argv: &mut Vec<String>,
-    ) -> Result<Self::Output, Error> {
-        let path = path::child("opts", key);
-        if matches!(key, "args" | "command") {
-            return Err(Error::MisplacedKey {
-                path,
-                key: key.to_owned(),
-            });
+impl Group {
+    pub(crate) fn tokens(&self) -> &[String] {
+        match self {
+            Self::Fixed(tokens) | Self::Spread { tokens, .. } => tokens,
         }
-        if key.is_empty() || key.starts_with('-') {
-            return Err(Error::InvalidOption {
-                path,
-                message: "option keys cannot be empty or start with `-`".to_owned(),
-            });
-        }
-
-        let (value, list, bool, assign, flag) = match self {
-            Self::Bare(value) => (value, None, None, None, None),
-            Self::Styled(opt) => (
-                &opt.value,
-                opt.list.as_ref(),
-                opt.bool,
-                opt.assign,
-                opt.flag.as_ref(),
-            ),
-        };
-        let derived;
-        let flag = match flag {
-            Some(flag) => flag,
-            None => {
-                derived = Flag::from_key(key).map_err(|error| Error::InvalidOption {
-                    path: path.clone(),
-                    message: error.to_string(),
-                })?;
-                &derived
-            }
-        };
-        let assign = assign.or(global.assign).unwrap_or_default();
-        let mut push_value = |value: String| match assign {
-            Assign::Space => {
-                argv.push(flag.as_str().to_owned());
-                argv.push(value);
-            }
-            Assign::Equals => argv.push(format!("{}={value}", flag.as_str())),
-        };
-
-        match value {
-            Leaf::Null => return Ok(None),
-            Leaf::Scalar(Scalar::Bool(value)) => match bool.or(global.bool).unwrap_or_default() {
-                BoolStyle::Flag if *value => argv.push(flag.as_str().to_owned()),
-                BoolStyle::Flag => return Ok(None),
-                BoolStyle::Negate => {
-                    let negated = flag.negated().ok_or_else(|| Error::InvalidOption {
-                        path,
-                        message: format!(
-                            "`negate` needs a flag starting with `--`, not `{}`",
-                            flag.as_str()
-                        ),
-                    })?;
-                    argv.push(if *value {
-                        flag.as_str().to_owned()
-                    } else {
-                        negated
-                    });
-                }
-                BoolStyle::Value => push_value(value.to_string()),
-            },
-            Leaf::List(values) if values.is_empty() => return Ok(None),
-            Leaf::List(values) => {
-                let values: Vec<_> = values.iter().map(ToString::to_string).collect();
-                match list.or(global.list.as_ref()).unwrap_or(&ListStyle::Repeat) {
-                    ListStyle::Repeat => values.into_iter().for_each(push_value),
-                    ListStyle::Spread => {
-                        argv.push(flag.as_str().to_owned());
-                        argv.extend(values);
-                        return Ok(Some(true));
-                    }
-                    ListStyle::Join(separator) => {
-                        if let Some(index) =
-                            values.iter().position(|value| value.contains(separator))
-                        {
-                            let path = match self {
-                                Self::Bare(_) => path,
-                                Self::Styled(_) => path::child(&path, "value"),
-                            };
-                            return Err(Error::JoinCollision {
-                                path: path::index(&path, index),
-                                separator: separator.to_owned(),
-                            });
-                        }
-                        push_value(values.join(separator));
-                    }
-                }
-            }
-            Leaf::Scalar(value) => push_value(value.to_string()),
-        }
-        Ok(Some(false))
     }
+}
+
+/// Validates an option and expands it under the file-wide style. An option that
+/// emits nothing is validated all the same.
+pub(crate) fn expand(
+    key: String,
+    opt: &Opt,
+    global: &Style,
+) -> Result<Option<Group>, SemanticError> {
+    let path = path::child("opts", &key);
+    if matches!(key.as_str(), "args" | "command") {
+        return Err(SemanticError::MisplacedKey { path, key });
+    }
+    if key.is_empty() || key.starts_with('-') {
+        return Err(SemanticError::InvalidOption {
+            path,
+            message: "option keys cannot be empty or start with `-`".to_owned(),
+        });
+    }
+
+    let (value, list, bool, assign, flag) = match opt {
+        Opt::Bare(value) => (value, None, None, None, None),
+        Opt::Styled(opt) => (
+            &opt.value,
+            opt.list.as_ref(),
+            opt.bool,
+            opt.assign,
+            opt.flag.as_ref(),
+        ),
+    };
+    let flag = match flag {
+        Some(flag) => Flag::try_from(flag.clone()).map_err(|error| {
+            SemanticError::invalid(path::child(&path, "flag"), error.to_string())
+        })?,
+        None => Flag::from_key(&key).map_err(|error| SemanticError::InvalidOption {
+            path: path.clone(),
+            message: error.to_string(),
+        })?,
+    };
+    if let Some(list) = list {
+        list.validate(&path::child(&path, "list"))?;
+    }
+
+    let assign = assign.or(global.assign).unwrap_or_default();
+    let assigned = |value: String| match assign {
+        Assign::Space => vec![flag.as_str().to_owned(), value],
+        Assign::Equals => vec![format!("{}={value}", flag.as_str())],
+    };
+
+    let tokens = match value {
+        Leaf::Null => return Ok(None),
+        Leaf::Scalar(Scalar::Bool(value)) => match bool.or(global.bool).unwrap_or_default() {
+            BoolStyle::Flag if *value => vec![flag.as_str().to_owned()],
+            BoolStyle::Flag => return Ok(None),
+            BoolStyle::Negate => {
+                let negated = flag.negated().ok_or_else(|| SemanticError::InvalidOption {
+                    path,
+                    message: format!(
+                        "`negate` needs a flag starting with `--`, not `{}`",
+                        flag.as_str()
+                    ),
+                })?;
+                vec![if *value {
+                    flag.as_str().to_owned()
+                } else {
+                    negated
+                }]
+            }
+            BoolStyle::Value => assigned(value.to_string()),
+        },
+        Leaf::Scalar(value @ (Scalar::String(_) | Scalar::Number(_))) => {
+            assigned(value.to_string())
+        }
+        Leaf::List(values) if values.is_empty() => return Ok(None),
+        Leaf::List(values) => {
+            let values = values.iter().map(ToString::to_string);
+            match list.or(global.list.as_ref()).unwrap_or(&ListStyle::Repeat) {
+                ListStyle::Repeat => values.flat_map(assigned).collect(),
+                ListStyle::Spread => {
+                    let tokens = [flag.as_str().to_owned()]
+                        .into_iter()
+                        .chain(values)
+                        .collect();
+                    return Ok(Some(Group::Spread { key, tokens }));
+                }
+                ListStyle::Join(separator) => {
+                    let values: Vec<_> = values.collect();
+                    if let Some(index) = values.iter().position(|value| value.contains(separator)) {
+                        let path = match opt {
+                            Opt::Bare(_) => path,
+                            Opt::Styled(_) => path::child(&path, "value"),
+                        };
+                        return Err(SemanticError::JoinCollision {
+                            path: path::index(&path, index),
+                            separator: separator.to_owned(),
+                        });
+                    }
+                    assigned(values.join(separator))
+                }
+            }
+        }
+    };
+    Ok(Some(Group::Fixed(tokens)))
 }

@@ -78,8 +78,12 @@ and dashes are not converted. Keys cannot be empty or start with `-`.
 | Boolean | Depends on the `bool` style. |
 | Array of strings, numbers, and booleans | Depends on the `list` style. Booleans become `true` or `false`. |
 | Empty array or null | Nothing, under any style. |
-| Table with a `value` field and optional style overrides | Expands `value` using the option's effective style. |
-| Nested option group, nested array, or null inside an array | Error. |
+| Table | A styled option: expands `value` using the option's effective style. |
+| Nested array, or null or a table inside an array | Error. |
+
+Every table under `opts` is a styled option. It requires `value`, which accepts
+any of the other forms above, and allows only the style overrides listed below.
+There are no nested option groups.
 
 TOML dates and times are strings. Non-finite TOML floats are errors.
 
@@ -120,17 +124,14 @@ with `"value": null` is skipped, just like a bare null.
 - A flag must start with `-`, cannot be `-` or `--`, and cannot contain `=`,
   whitespace, or NUL.
 
-To migrate a `[style.opts.<name>]` table, move its overrides into the option
-under `[opts]` and put the original option value in `value`. For example, combine
-`output = "out.txt"` under `[opts]` and `assign = "equals"` under
-`[style.opts.output]` into `output = { value = "out.txt", assign = "equals" }`
-under `[opts]`. Remove the old style table.
+A spread has no visible end, so two rules apply if the last option that emits
+anything is a spread:
 
-A spread has no visible end. If the last emitted option is a spread:
-
-- `args`, if nonempty, need `style.separator`. This holds whatever EXTRA
-  contains, and also for `args` that start with `-`.
-- The first EXTRA argument, if any, must start with `-`.
+- **When the file is loaded:** nonempty `args` need `style.separator`. This holds
+  whatever EXTRA contains, and also for `args` that start with `-`, including a
+  literal `"--"`.
+- **When EXTRA is added:** the first EXTRA argument, if any, must start with `-`.
+  The separator does not help here, since it comes after EXTRA.
 
 ## Usage
 
@@ -192,10 +193,10 @@ unchanged, and placeholders are not expanded. Move the template into the file:
 | 0.1 template | 0.2 file |
 | --- | --- |
 | `--output '{output}'` | `opts.output = "..."` |
-| `'--output={output}'` | Same, with `assign = "equals"` |
+| `'--output={output}'` | `opts.output = { value = "...", assign = "equals" }` |
 | `'{?verbose:-v}'` | `opts.v = true` |
 | `'{*files:--file}'` | `opts.file = [...]` |
-| `--files '{files...}'` | `opts.files = [...]` with `list = "spread"` |
+| `--files '{files...}'` | `opts.files = { value = [...], list = "spread" }` |
 | `'{input}'` | An element of `args` |
 | `'{jobs:-4}'` | `opts.jobs = 4` |
 | `'{dir}/{name}.txt'` | The complete string |
