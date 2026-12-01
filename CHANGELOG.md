@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/binado/vai/compare/v0.1.2...v0.2.0) - 2026-12-01
+
+### Changed
+
+- Rename the package and repository from `toargv` to `vai` ([#15](https://github.com/binado/vai/pull/15))
+- Describe the whole command in the config file: the `command`, `opts`, `args`, and `style` keys replace templates, and `--exec` runs the configured command while `--exec=PROGRAM` runs another program ([#12](https://github.com/binado/vai/pull/12))
+- Model command options with inline styles; a final spread followed by `args` now needs `style.separator`, and the library error and module surface changed ([#20](https://github.com/binado/vai/pull/20))
+
 ## [0.1.2](https://github.com/binado/vai/compare/v0.1.1...v0.1.2) - 2026-08-14
 
 ### Other
