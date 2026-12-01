@@ -1,8 +1,8 @@
 use std::fs;
+use std::path::Path;
 
 use tempfile::tempdir;
-use toargv::load::load_config;
-use toargv::{Error, build_arguments, render_shell};
+use toargv::{Error, Format, load_config, load_spec, render_shell};
 
 fn shell(arguments: &[&str]) -> String {
     let owned: Vec<String> = arguments.iter().map(|value| value.to_string()).collect();
@@ -10,15 +10,55 @@ fn shell(arguments: &[&str]) -> String {
 }
 
 #[test]
-fn loads_a_config_and_expands_a_template() {
+fn loads_a_spec() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("config.toml");
-    fs::write(&path, "output = \"result.txt\"\n").unwrap();
+    fs::write(&path, "command = [\"p\"]\n[opts]\nwhen = 2026-08-13\n").unwrap();
 
-    let arguments =
-        build_arguments(&path, &["--output".to_owned(), "{output}".to_owned()]).unwrap();
+    let spec = load_spec(&path, None).unwrap();
 
-    assert_eq!(arguments, ["--output", "result.txt"]);
+    assert_eq!(spec.command(), ["p"]);
+    assert_eq!(spec.arguments(&[]).unwrap(), ["--when", "2026-08-13"]);
+}
+
+#[test]
+fn preserves_key_order_in_both_formats() {
+    let directory = tempdir().unwrap();
+    let toml_path = directory.path().join("config.toml");
+    let json_path = directory.path().join("config.json");
+    fs::write(&toml_path, "[opts]\nzeta = 1\nalpha = 2\nmid = 3\n").unwrap();
+    fs::write(&json_path, r#"{"opts":{"zeta":1,"alpha":2,"mid":3}}"#).unwrap();
+
+    for path in [toml_path, json_path] {
+        assert_eq!(
+            load_spec(&path, None).unwrap().arguments(&[]).unwrap(),
+            ["--zeta", "1", "--alpha", "2", "--mid", "3"]
+        );
+    }
+}
+
+#[test]
+fn format_overrides_the_extension() {
+    let directory = tempdir().unwrap();
+    for name in ["config", "config.yaml", "config.toml"] {
+        let path = directory.path().join(name);
+        fs::write(&path, r#"{"value":1}"#).unwrap();
+        assert_eq!(load_config(&path, Some(Format::Json)).unwrap()["value"], 1);
+    }
+}
+
+#[test]
+fn a_missing_format_is_an_error() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config");
+    fs::write(&path, "value = 1").unwrap();
+
+    for source in [path.as_path(), Path::new("-")] {
+        assert!(matches!(
+            load_config(source, None).unwrap_err(),
+            Error::MissingFormat(_)
+        ));
+    }
 }
 
 #[test]
@@ -33,11 +73,11 @@ fn loads_json_and_normalizes_toml_datetimes() {
     )
     .unwrap();
 
-    assert_eq!(load_config(&json_path).unwrap()["nested"]["value"], 3);
-    assert_eq!(load_config(&toml_path).unwrap()["date"], "2026-08-13");
-    assert_eq!(load_config(&toml_path).unwrap()["time"], "10:30:00");
+    assert_eq!(load_config(&json_path, None).unwrap()["nested"]["value"], 3);
+    assert_eq!(load_config(&toml_path, None).unwrap()["date"], "2026-08-13");
+    assert_eq!(load_config(&toml_path, None).unwrap()["time"], "10:30:00");
     assert_eq!(
-        load_config(&toml_path).unwrap()["when"],
+        load_config(&toml_path, None).unwrap()["when"],
         "2026-08-13T10:30:00Z"
     );
 }
@@ -83,7 +123,7 @@ fn rejects_unknown_config_extensions() {
     fs::write(&path, "value: 1").unwrap();
 
     assert!(
-        load_config(&path)
+        load_config(&path, None)
             .unwrap_err()
             .to_string()
             .contains(".toml")

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/toargv", "crates/toargv-template"]
+members = ["crates/toargv", "crates/toargv-spec"]
 resolver = "2"
 
 [workspace.package]
@@ -11,4 +11,4 @@ repository = "https://github.com/binado/toargv"
 homepage = "https://github.com/binado/toargv"
 
 [workspace.dependencies]
-toargv-template = { version = "0.1.2", path = "crates/toargv-template" }
+toargv-spec = { version = "0.1.2", path = "crates/toargv-spec" }

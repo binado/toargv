@@ -1,0 +1,19 @@
+[package]
+name = "toargv-spec"
+description = "Command specification model for toargv"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/toargv-spec"
+readme = "README.md"
+keywords = ["cli", "configuration", "arguments", "argv", "command"]
+categories = ["command-line-utilities", "config"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+# Options are emitted in file order, so object order must survive parsing.
+serde_json = { version = "1.0", features = ["preserve_order"] }
+thiserror = "2.0"

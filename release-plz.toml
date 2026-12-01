@@ -12,13 +12,13 @@ git_release_enable = false
 name = "toargv"
 version_group = "toargv"
 changelog_path = "CHANGELOG.md"
-changelog_include = ["toargv-template"]
+changelog_include = ["toargv-spec"]
 git_tag_enable = true
 git_tag_name = "v{{ version }}"
 git_release_enable = true
 git_release_name = "v{{ version }}"
 
 [[package]]
-name = "toargv-template"
+name = "toargv-spec"
 version_group = "toargv"
 changelog_update = false

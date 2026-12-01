@@ -5,6 +5,9 @@ use crate::Error;
 
 /// Appends expanded arguments to a command prefix and executes it directly.
 ///
+/// The prefix is the configuration's `command`, or the program given to `--exec=PROGRAM`.
+/// An empty prefix is [`Error::MissingCommand`].
+///
 /// No shell is involved. The returned status is the child process's status.
 pub fn execute(command: &[OsString], expanded: &[String]) -> Result<ExitStatus, Error> {
     let Some(program) = command.first() else {

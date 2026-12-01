@@ -1,8 +1,9 @@
+use std::ffi::OsString;
 use std::process::{self, ExitStatus};
 
 use clap::Parser;
 use toargv::cli::{Cli, Mode};
-use toargv::{build_arguments, execute, full_argv, render_shell};
+use toargv::{command_prefix, execute, full_argv, load_spec, render_shell};
 
 fn main() {
     let cli = Cli::parse();
@@ -18,18 +19,26 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<Option<ExitStatus>, toargv::Error> {
-    let arguments = build_arguments(&cli.config, &cli.template)?;
+    let spec = load_spec(&cli.config, cli.format)?;
+    let arguments = spec.arguments(&cli.extra)?;
 
     match cli.mode() {
         Mode::Check => Ok(None),
-        Mode::Print { program } => {
-            let prefix = program.map_or(&[][..], std::slice::from_ref);
-            let argv = full_argv(prefix, &arguments);
-            println!("{}", render_shell(&argv)?);
-            Ok(None)
+        Mode::Print => print(&command_prefix(&spec, None)?, &arguments),
+        Mode::DryRun { program } => {
+            let prefix = command_prefix(&spec, program)?;
+            if prefix.is_empty() {
+                return Err(toargv::Error::MissingCommand);
+            }
+            print(&prefix, &arguments)
         }
-        Mode::Exec { program } => execute(std::slice::from_ref(program), &arguments).map(Some),
+        Mode::Exec { program } => execute(&command_prefix(&spec, program)?, &arguments).map(Some),
     }
+}
+
+fn print(prefix: &[OsString], arguments: &[String]) -> Result<Option<ExitStatus>, toargv::Error> {
+    println!("{}", render_shell(&full_argv(prefix, arguments))?);
+    Ok(None)
 }
 
 fn exit_code(status: ExitStatus) -> i32 {
