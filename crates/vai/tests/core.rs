@@ -1,8 +1,10 @@
 use std::fs;
 use std::path::Path;
 
+use std::ffi::OsString;
 use tempfile::tempdir;
-use vai::{Error, Format, load_cmd, load_config, render_shell};
+
+use vai::{Error, Format, load_cmd, load_config, render_command, render_shell, to_command};
 
 fn shell(arguments: &[&str]) -> String {
     let owned: Vec<String> = arguments.iter().map(|value| value.to_string()).collect();
@@ -144,4 +146,60 @@ fn rejects_unknown_config_extensions() {
             .to_string()
             .contains(".toml")
     );
+}
+
+fn cmd(config: &str) -> vai::Cmd {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    fs::write(&path, config).unwrap();
+    load_cmd(&path, None).unwrap()
+}
+
+fn argv(command: &std::process::Command) -> Vec<&str> {
+    std::iter::once(command.get_program())
+        .chain(command.get_args())
+        .map(|argument| argument.to_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn to_command_places_the_program_prefix_arguments_and_extra() {
+    let cmd = cmd("command = ['p', 'sub']\nargs = ['a b']\n[opts]\nxx = 1\n");
+
+    let command = to_command(&cmd, None, &["-v".to_owned()]).unwrap();
+
+    assert_eq!(argv(&command), ["p", "sub", "--xx", "1", "-v", "a b"]);
+    assert_eq!(render_command(&command).unwrap(), "p sub --xx 1 -v 'a b'");
+}
+
+#[test]
+fn to_command_uses_the_given_program_when_the_file_has_none() {
+    let program = OsString::from("my program");
+    let command = to_command(&cmd("args = ['a']"), Some(&program), &[]).unwrap();
+
+    assert_eq!(argv(&command), ["my program", "a"]);
+}
+
+#[test]
+fn to_command_needs_exactly_one_program() {
+    let program = OsString::from("p");
+
+    assert!(matches!(
+        to_command(&cmd("command = ['q']"), Some(&program), &[]),
+        Err(Error::CommandConflict)
+    ));
+    assert!(matches!(
+        to_command(&cmd(""), None, &[]),
+        Err(Error::MissingCommand)
+    ));
+}
+
+#[test]
+fn to_command_rejects_extra_a_spread_would_absorb() {
+    let cmd = cmd("command = ['p']\n[opts]\nxx = { value = [1], list = 'spread' }\n");
+
+    assert!(matches!(
+        to_command(&cmd, None, &["extra".to_owned()]),
+        Err(Error::AbsorbedExtra(_))
+    ));
 }

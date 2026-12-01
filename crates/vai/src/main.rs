@@ -1,9 +1,8 @@
-use std::ffi::OsString;
 use std::process::{self, ExitStatus};
 
 use clap::Parser;
 use vai::cli::{Cli, Mode};
-use vai::{command_prefix, execute, full_argv, load_cmd, render_shell};
+use vai::{execute, load_cmd, render_command, render_shell, to_command};
 
 fn main() {
     let cli = Cli::parse();
@@ -20,25 +19,25 @@ fn main() {
 
 fn run(cli: Cli) -> Result<Option<ExitStatus>, vai::Error> {
     let cmd = load_cmd(&cli.config, cli.format)?;
-    let arguments = cmd.arguments(&cli.extra)?;
 
     match cli.mode() {
-        Mode::Check => Ok(None),
-        Mode::Print => print(&command_prefix(&cmd, None)?, &arguments),
-        Mode::DryRun { program } => {
-            let prefix = command_prefix(&cmd, program)?;
-            if prefix.is_empty() {
-                return Err(vai::Error::MissingCommand);
-            }
-            print(&prefix, &arguments)
+        Mode::Check => {
+            cmd.arguments(&cli.extra)?;
+            Ok(None)
         }
-        Mode::Exec { program } => execute(&command_prefix(&cmd, program)?, &arguments).map(Some),
+        Mode::Print => {
+            println!("{}", render_shell(&cmd.to_argv(&cli.extra)?)?);
+            Ok(None)
+        }
+        Mode::DryRun { program } => {
+            println!(
+                "{}",
+                render_command(&to_command(&cmd, program, &cli.extra)?)?
+            );
+            Ok(None)
+        }
+        Mode::Exec { program } => execute(to_command(&cmd, program, &cli.extra)?).map(Some),
     }
-}
-
-fn print(prefix: &[OsString], arguments: &[String]) -> Result<Option<ExitStatus>, vai::Error> {
-    println!("{}", render_shell(&full_argv(prefix, arguments))?);
-    Ok(None)
 }
 
 fn exit_code(status: ExitStatus) -> i32 {

@@ -134,8 +134,9 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
   security issues. Per-argument quoting lets `Error::Unquotable` identify values
   containing NUL.
 
-`full_argv` and `execute` must remain in step for dry-run output. `command_prefix`
-supplies the prefix for both.
+`to_command` builds the one `Command` that `--exec` runs and `-n` prints
+(`render_command`), so the two cannot drift apart. Default printing has no program
+to build one for, so it renders `Cmd::to_argv`.
 
 ## Testing conventions
 
