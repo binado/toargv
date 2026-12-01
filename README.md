@@ -127,11 +127,12 @@ with `"value": null` is skipped, just like a bare null.
 A spread has no visible end, so two rules apply if the last option that emits
 anything is a spread:
 
-- **When the file is loaded:** nonempty `args` need `style.separator`. This holds
-  whatever EXTRA contains, and also for `args` that start with `-`, including a
-  literal `"--"`.
-- **When EXTRA is added:** the first EXTRA argument, if any, must start with `-`.
-  The separator does not help here, since it comes after EXTRA.
+- Nonempty `args` need `style.separator`. This holds whatever EXTRA contains, and
+  also for `args` that start with `-`, including a literal `"--"`.
+- The first EXTRA argument, if any, must start with `-`. The separator does not
+  help here, since it comes after EXTRA.
+
+The first rule is checked first.
 
 ## Usage
 

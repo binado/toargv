@@ -1,7 +1,8 @@
 //! I/O and command execution for the `vai` configuration-to-command CLI.
 //!
-//! [`load_cmd`] reads a TOML or JSON file into a [`Cmd`]. [`to_command`] turns
-//! it into the process to run, or to print with [`render_command`].
+//! [`load_cmd_config`] reads a TOML or JSON file into a [`CmdConfig`]. With what
+//! the command line adds, an [`Invocation`] becomes a [`Cmd`], and a `Cmd` becomes
+//! the process to run, or to print with [`render_command`].
 #![warn(missing_docs)]
 
 /// Command-line parsing and resolved output modes.
@@ -19,17 +20,19 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::process::Command;
 
-pub use command::to_command;
+pub use command::{Cmd, Invocation};
 pub use error::Error;
 pub use load::{Format, load_config};
-pub use spec::Cmd;
+pub use spec::CmdConfig;
 
-/// Loads a configuration and builds its command, checking syntax, schema, and
-/// values in that order.
+/// Loads a configuration, checking its syntax and then its schema.
+///
+/// What the values mean is checked when the configuration is expanded, with the
+/// extra arguments, by converting an [`Invocation`] into a [`Cmd`].
 ///
 /// See [`load_config`] for how `source` and `format` are interpreted.
-pub fn load_cmd(source: &Path, format: Option<Format>) -> Result<Cmd, Error> {
-    Ok(Cmd::from_value(&load_config(source, format)?)?)
+pub fn load_cmd_config(source: &Path, format: Option<Format>) -> Result<CmdConfig, Error> {
+    Ok(CmdConfig::from_value(&load_config(source, format)?)?)
 }
 
 /// Renders an argument vector as shell syntax that preserves argument

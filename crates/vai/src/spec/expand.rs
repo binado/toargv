@@ -21,14 +21,13 @@ impl Group {
 
 /// Validates an option and expands it under the file-wide style. An option that
 /// emits nothing is validated all the same.
-pub(crate) fn expand(
-    key: String,
-    opt: &Opt,
-    global: &Style,
-) -> Result<Option<Group>, SemanticError> {
-    let path = path::child("opts", &key);
-    if matches!(key.as_str(), "args" | "command") {
-        return Err(SemanticError::MisplacedKey { path, key });
+pub(crate) fn expand(key: &str, opt: &Opt, global: &Style) -> Result<Option<Group>, SemanticError> {
+    let path = path::child("opts", key);
+    if matches!(key, "args" | "command") {
+        return Err(SemanticError::MisplacedKey {
+            path,
+            key: key.to_owned(),
+        });
     }
     if key.is_empty() || key.starts_with('-') {
         return Err(SemanticError::InvalidOption {
@@ -51,7 +50,7 @@ pub(crate) fn expand(
         Some(flag) => Flag::try_from(flag.clone()).map_err(|error| {
             SemanticError::invalid(path::child(&path, "flag"), error.to_string())
         })?,
-        None => Flag::from_key(&key).map_err(|error| SemanticError::InvalidOption {
+        None => Flag::from_key(key).map_err(|error| SemanticError::InvalidOption {
             path: path.clone(),
             message: error.to_string(),
         })?,
@@ -100,6 +99,7 @@ pub(crate) fn expand(
                         .into_iter()
                         .chain(values)
                         .collect();
+                    let key = key.to_owned();
                     return Ok(Some(Group::Spread { key, tokens }));
                 }
                 ListStyle::Join(separator) => {

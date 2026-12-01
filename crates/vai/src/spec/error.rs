@@ -1,24 +1,10 @@
 use thiserror::Error as ThisError;
 
-/// A document that does not describe a command, by the stage that rejected it.
-///
-/// The schema of the whole document is checked first, so a [`SemanticError`]
-/// means the schema is valid.
-///
-/// Paths name the offending configuration value, such as `opts.versions[1]`.
-#[derive(Clone, Debug, Eq, PartialEq, ThisError)]
-pub enum Error {
-    /// The document has the wrong shape.
-    #[error(transparent)]
-    Schema(#[from] SchemaError),
-
-    /// A value of the right shape cannot be used.
-    #[error(transparent)]
-    Semantic(#[from] SemanticError),
-}
-
 /// A value has the wrong type, a required key is missing, or a table with a
 /// fixed schema has an unknown key.
+///
+/// The schema of the whole document is checked before any [`SemanticError`].
+/// Paths name the offending configuration value, such as `opts.versions[1]`.
 #[derive(Clone, Debug, Eq, PartialEq, ThisError)]
 #[error("{}", describe_schema(.path, .message))]
 pub struct SchemaError {
@@ -37,7 +23,9 @@ fn describe_schema(path: &str, message: &str) -> String {
     }
 }
 
-/// A well-formed document that cannot be turned into a command.
+/// A well-formed document that cannot be expanded into arguments.
+///
+/// Paths name the offending configuration value, such as `opts.versions[1]`.
 #[derive(Clone, Debug, Eq, PartialEq, ThisError)]
 pub enum SemanticError {
     /// A top-level key was placed inside `opts`.
@@ -90,6 +78,18 @@ pub enum SemanticError {
         /// The first argument that would be absorbed.
         next: String,
     },
+
+    /// A final spread option would absorb the first extra argument.
+    #[error(
+        "`{path}` is a spread list and would absorb the extra argument after it: {next:?}; \
+         move an option after the spread, or start the extra arguments with a flag"
+    )]
+    AbsorbedExtra {
+        /// Path of the spread option.
+        path: String,
+        /// The extra argument that would be absorbed.
+        next: String,
+    },
 }
 
 impl SemanticError {
@@ -99,17 +99,4 @@ impl SemanticError {
             message: message.into(),
         }
     }
-}
-
-/// A final spread option would absorb the first extra argument.
-#[derive(Clone, Debug, Eq, PartialEq, ThisError)]
-#[error(
-    "`{path}` is a spread list and would absorb the extra argument after it: {next:?}; \
-     move an option after the spread, or start the extra arguments with a flag"
-)]
-pub struct AbsorbedExtra {
-    /// Path of the spread option.
-    pub path: String,
-    /// The extra argument that would be absorbed.
-    pub next: String,
 }

@@ -43,22 +43,28 @@ behavior specific to one tool.
 ### The pipeline
 
 ```text
-config ──load_config──▶ Value ──Cmd::from_value──▶ Cmd ──arguments(extra)──▶ argv
+text ─▶ Value ─▶ CmdConfig ─(+ program, EXTRA)─▶ Cmd ─▶ std::process::Command
 ```
 
-`Cmd::from_value` has two stages: `Value` into the private `CmdConfig`, then
-`CmdConfig` into `Cmd`. Each stage of the pipeline has its own error:
+Each conversion has its own error, and a value of each type has passed the checks
+of the stages before it:
 
 | Stage | Conversion | Error |
 |---|---|---|
-| Syntax | text → `Value` | `vai::Error::ParseConfig` |
-| Schema | `Value` → `CmdConfig` | `SchemaError` |
-| Semantic | `CmdConfig` → `Cmd` | `SemanticError` |
-| Invocation | `Cmd` + EXTRA → argv | `AbsorbedExtra` |
+| Syntax | text → `Value` (`load_config`) | `ParseConfig` |
+| Schema | `Value` → `CmdConfig` (`CmdConfig::from_value`) | `SchemaError` |
+| Expansion | `CmdConfig` + EXTRA → `Expansion` (`CmdConfig::expand`) | `SemanticError` |
+| Invocation | `Invocation` → `Cmd` (`TryFrom`) | `Error::Semantic`, `CommandConflict` |
+| Process | `Cmd` → `Command` (`TryFrom`) | `MissingCommand` |
+
+`CmdConfig` is the file as written; `Cmd` is a complete command, an optional program
+and its arguments. An `Invocation` is a `CmdConfig` with what the command line adds:
+EXTRA and the program from `--exec=PROGRAM`.
 
 Put a check in the schema stage if it concerns only the shape of the document:
-types, required keys, and unknown keys. Checks on what a value means belong in the
-semantic stage. The whole schema is checked before any semantic rule.
+types, required keys, and unknown keys. Checks on what a value means belong in
+`expand`. The whole schema is checked before any semantic rule. Checks on what the
+command line adds, such as program conflicts, belong in the `Invocation` conversion.
 
 Everything downstream of loading operates on `serde_json::Value`, including TOML
 input: `load.rs` converts TOML into JSON values (datetimes become strings,
@@ -71,22 +77,23 @@ Options are emitted in file order. The crate therefore enables `preserve_order` 
 
 ### The command model
 
-`Cmd::from_value` validates the whole document and expands every option, so an
-invalid `Cmd` cannot be constructed. Only the check on the first EXTRA argument
-after a final spread waits for `Cmd::arguments`.
+`CmdConfig::from_value` reads the document without interpreting it. `expand` then
+validates the whole document and expands every option, so a successful `Expansion`
+is complete. Nothing is cached between calls, since EXTRA can change the result.
 
 - `spec/config.rs`: the schema, `CmdConfig`. Structure only. `Table` and `Array`
   require those forms for the root and `style`, because derived structs also
-  accept arrays. Hand-written visitors keep
-  serde internals out of messages; do not use `#[serde(untagged)]`.
-- `spec/cmd.rs`: the semantic conversion, in order: `command`, file style, options in
-  file order, `args`, and the spread rule. Also assembles the output.
+  accept arrays. Hand-written visitors keep serde internals out of messages; do
+  not use `#[serde(untagged)]`.
+- `spec/expansion.rs`: `expand`, in order: `command`, file style, options in file
+  order, `args`, the spread rules, then the output.
 - `spec/expand.rs`: validation of one option and its expansion into a group of
   arguments. An option that emits nothing is validated all the same.
 - `spec/style.rs`: style types, their validation, and the `Flag` validator shared by
   derived and overridden flags.
-- `spec/error.rs`: the schema, semantic, and invocation errors.
+- `spec/error.rs`: the schema and semantic errors.
 - `spec/path.rs`: configuration paths for errors.
+- `command.rs`: `Invocation`, `Cmd`, and the conversion to `Command`.
 
 Output order is `command`, `opts`, EXTRA, optional `--`, `args`. Unknown keys are
 errors at every fixed-schema level. Null means unset for top-level keys, style
@@ -96,10 +103,11 @@ option must have a `value` key, and arrays cannot contain null.
 Errors are structured and carry the configuration path (`opts.versions[1]`).
 Preserve those diagnostics when adding keys.
 
-**Adding a style key means touching these places:** `spec/style.rs`, `spec/config.rs` (a
-per-option override is a field of `Styled`), `spec/expand.rs`, the integration tests,
-and the README tables. A file-wide value that needs validation is also checked in
-`spec/cmd.rs`. Keep model fields private and matches exhaustive.
+**Adding a style key means touching these places:** `spec/style.rs`,
+`spec/config.rs` (a per-option override is a field of `Styled`), `spec/expand.rs`,
+the integration tests, and the README tables. A file-wide value that needs
+validation is also checked in `spec/expansion.rs`. Keep model fields private and
+matches exhaustive.
 
 ### The CLI surface
 
@@ -113,7 +121,7 @@ vai <CONFIG> [--format toml|json] [--check | --exec[=PROGRAM] [-n]] [-- EXTRA...
 after it. `--exec` takes its program only with `=`, so a bare `--exec` cannot consume
 CONFIG.
 
-All modes load and expand once, then use `Cli::mode`:
+All modes load once and build one `Cmd`, then use `Cli::mode`:
 
 - default prints the full command, or only the arguments without `command`;
 - `--check` expands silently;
@@ -127,17 +135,18 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
 
 ### Output modes and the shell
 
-- **Execution never goes through a shell.** `command.rs` appends expanded arguments
-  to the program, and `main.rs` spawns it directly. Spaces and metacharacters remain inside their argv
-  entries. Unix signal termination maps to `128 + signal`.
+- **Execution never goes through a shell.** `Cmd` becomes a `Command` that takes
+  each argument as one argument, and `main.rs` spawns it directly. Spaces and
+  metacharacters remain inside their argv entries. Unix signal termination maps to
+  `128 + signal`.
 - **Printing is deliberately shell syntax.** `render_shell` quotes each argument with
   `shlex::try_quote`. Use only the `try_*` API; deprecated plain quoting APIs have
   security issues. Per-argument quoting lets `Error::Unquotable` identify values
   containing NUL.
 
-`to_command` builds the one `Command` that `--exec` runs and `-n` prints
-(`render_command`), so the two cannot drift apart. Default printing has no program
-to build one for, so it renders `Cmd::to_argv`.
+`--exec` runs the `Command` that `-n` prints (`render_command`), so the two cannot
+drift apart. Default printing may have no program to build one for, so it renders
+`Cmd::argv`.
 
 ## Testing conventions
 

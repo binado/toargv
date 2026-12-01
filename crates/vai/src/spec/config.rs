@@ -1,5 +1,5 @@
-//! The shape of a configuration document, as [`CmdConfig`]. What its values mean is checked when
-//! it is converted into a [`Cmd`](super::Cmd).
+//! The shape of a configuration document. What its values mean is checked when
+//! it is expanded.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -14,17 +14,23 @@ use serde_path_to_error::Segment;
 use super::style::{Assign, BoolStyle, ListStyle, Style};
 use super::{SchemaError, path};
 
+/// A configuration document that fits the schema: the command, its options,
+/// its positional arguments, and the file-wide style.
+///
+/// Nothing about the values is checked yet, other than their types. See
+/// [`CmdConfig::expand`].
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CmdConfig {
-    pub(crate) command: Option<Array<String>>,
-    pub(crate) opts: Option<IndexMap<String, Opt>>,
-    pub(crate) args: Option<Array<Scalar>>,
-    pub(crate) style: Option<Table<Style>>,
+pub struct CmdConfig {
+    pub(super) command: Option<Array<String>>,
+    pub(super) opts: Option<IndexMap<String, Opt>>,
+    pub(super) args: Option<Array<Scalar>>,
+    pub(super) style: Option<Table<Style>>,
 }
 
 impl CmdConfig {
-    pub(crate) fn from_value(value: &Value) -> Result<Self, SchemaError> {
+    /// Reads a document, checking its shape and the type of every value.
+    pub fn from_value(value: &Value) -> Result<Self, SchemaError> {
         serde_path_to_error::deserialize(value)
             .map(|Table(config)| config)
             .map_err(|error| {

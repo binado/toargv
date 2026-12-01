@@ -1,37 +1,37 @@
 //! Command specifications.
 //!
-//! A [`Cmd`] is built from a [`serde_json::Value`] document describing a
-//! command, its options, and its positional arguments. It expands into an
-//! ordered argument vector.
-//!
-//! Building one checks the document's schema, then what its values mean; see
-//! [`Error`]. Expansion can then fail only on the extra arguments; see
-//! [`AbsorbedExtra`](crate::spec::AbsorbedExtra).
+//! A [`CmdConfig`] is built from a [`serde_json::Value`] document describing a
+//! command, its options, and its positional arguments, and checks only the
+//! document's schema. [`CmdConfig::expand`] then checks what its values mean and
+//! expands it into arguments.
 //!
 //! ```
 //! use serde_json::json;
-//! use vai::spec::Cmd;
+//! use vai::spec::CmdConfig;
 //!
-//! let cmd = Cmd::from_value(&json!({
+//! let config = CmdConfig::from_value(&json!({
 //!     "command": ["external-cli", "build"],
 //!     "opts": {"output": {"value": "result.txt", "assign": "equals"}, "verbose": true},
 //!     "args": ["in.txt"],
 //! }))?;
+//! let expansion = config.expand(&[])?;
 //!
-//! assert_eq!(cmd.command(), ["external-cli", "build"]);
+//! assert_eq!(expansion.command, ["external-cli", "build"]);
 //! assert_eq!(
-//!     cmd.to_argv(&[])?,
-//!     ["external-cli", "build", "--output=result.txt", "--verbose", "in.txt"]
+//!     expansion.arguments,
+//!     ["--output=result.txt", "--verbose", "in.txt"]
 //! );
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
-mod cmd;
+
 mod config;
 /// Errors returned by specification parsing and expansion.
 pub mod error;
 mod expand;
+mod expansion;
 mod path;
 mod style;
 
-pub use cmd::Cmd;
-pub use error::{AbsorbedExtra, Error, SchemaError, SemanticError};
+pub use config::CmdConfig;
+pub use error::{SchemaError, SemanticError};
+pub use expansion::Expansion;

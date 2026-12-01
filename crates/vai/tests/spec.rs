@@ -1,27 +1,49 @@
 use serde_json::{Value, json};
-use vai::spec::{AbsorbedExtra, Cmd, Error, SchemaError, SemanticError};
+use vai::spec::{CmdConfig, SchemaError, SemanticError};
+
+/// The expansion API under the names the tests below read best with.
+trait Expand {
+    fn command(&self) -> Vec<String>;
+    fn arguments(&self, extra: &[String]) -> Result<Vec<String>, SemanticError>;
+}
+
+impl Expand for CmdConfig {
+    fn command(&self) -> Vec<String> {
+        self.expand(&[]).unwrap().command
+    }
+
+    fn arguments(&self, extra: &[String]) -> Result<Vec<String>, SemanticError> {
+        self.expand(extra).map(|expansion| expansion.arguments)
+    }
+}
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()
 }
 
+fn config(value: &Value) -> CmdConfig {
+    CmdConfig::from_value(value).unwrap()
+}
+
 fn arguments(value: Value) -> Vec<String> {
-    Cmd::from_value(&value).unwrap().arguments(&[]).unwrap()
+    config(&value).arguments(&[]).unwrap()
 }
 
 #[track_caller]
 fn schema_error(value: Value) -> SchemaError {
-    match Cmd::from_value(&value) {
-        Err(Error::Schema(error)) => error,
-        other => panic!("expected a schema error for {value}, got {other:?}"),
+    match CmdConfig::from_value(&value) {
+        Err(error) => error,
+        Ok(config) => panic!("expected a schema error for {value}, got {config:?}"),
     }
 }
 
+/// An error from expanding without extra arguments, for a document that fits
+/// the schema.
 #[track_caller]
 fn semantic_error(value: Value) -> SemanticError {
-    match Cmd::from_value(&value) {
-        Err(Error::Semantic(error)) => error,
-        other => panic!("expected a semantic error for {value}, got {other:?}"),
+    match config(&value).expand(&[]) {
+        Err(error) => error,
+        Ok(expansion) => panic!("expected a semantic error for {value}, got {expansion:?}"),
     }
 }
 
@@ -32,7 +54,8 @@ fn semantic_path(error: &SemanticError) -> &str {
         | SemanticError::InvalidValue { path, .. }
         | SemanticError::InvalidOption { path, .. }
         | SemanticError::JoinCollision { path, .. }
-        | SemanticError::UnboundedSpread { path, .. } => path,
+        | SemanticError::UnboundedSpread { path, .. }
+        | SemanticError::AbsorbedExtra { path, .. } => path,
     }
 }
 
@@ -63,20 +86,17 @@ fn styled(style: Value, opts: Value) -> Vec<String> {
 
 #[test]
 fn expands_the_readme_example() {
-    let cmd = Cmd::from_value(&json!({
+    let config = config(&json!({
         "command": ["external-cli", "build"],
         "args": ["in.txt", "out.txt"],
         "opts": {"versions": {"value": [1, 2, 3], "list": {"join": ","}}, "verbose": true},
         "style": {"separator": true},
-    }))
-    .unwrap();
+    }));
 
-    assert_eq!(cmd.command(), ["external-cli", "build"]);
+    assert_eq!(config.command(), ["external-cli", "build"]);
     assert_eq!(
-        cmd.to_argv(&strings(&["-v"])).unwrap(),
+        config.arguments(&strings(&["-v"])).unwrap(),
         [
-            "external-cli",
-            "build",
             "--versions",
             "1,2,3",
             "--verbose",
@@ -95,9 +115,9 @@ fn every_top_level_key_is_optional_and_nullable() {
         json!({"command": null, "opts": null, "args": null, "style": null}),
         json!({"opts": {}, "args": [], "style": {}}),
     ] {
-        let cmd = Cmd::from_value(&value).unwrap();
-        assert!(cmd.command().is_empty());
-        assert!(cmd.arguments(&[]).unwrap().is_empty());
+        let config = config(&value);
+        assert!(config.command().is_empty());
+        assert!(config.arguments(&[]).unwrap().is_empty());
     }
 }
 
@@ -296,10 +316,9 @@ fn separator_requires_args() {
 
 #[test]
 fn extra_goes_between_options_and_separator() {
-    let cmd = Cmd::from_value(&json!({
+    let cmd = config(&json!({
         "opts": {"xx": 1}, "args": ["p"], "style": {"separator": true},
-    }))
-    .unwrap();
+    }));
     assert_eq!(
         cmd.arguments(&strings(&["extra", "-v"])).unwrap(),
         ["--xx", "1", "extra", "-v", "--", "p"]
@@ -388,8 +407,7 @@ fn command_errors() {
     assert_schema_path(json!({"command": ["x", 1]}), "command[1]");
     assert_schema_path(json!({"command": ["x", null]}), "command[1]");
 
-    let cmd = Cmd::from_value(&json!({"command": ["x", ""]})).unwrap();
-    assert_eq!(cmd.command(), ["x", ""]);
+    assert_eq!(config(&json!({"command": ["x", ""]})).command(), ["x", ""]);
 }
 
 #[test]
@@ -606,8 +624,8 @@ fn spread_document(opts: Value, args: Value, separator: bool) -> Value {
     })
 }
 
-fn spread_spec(opts: Value, args: Value, separator: bool) -> Cmd {
-    Cmd::from_value(&spread_document(opts, args, separator)).unwrap()
+fn spread_spec(opts: Value, args: Value, separator: bool) -> CmdConfig {
+    config(&spread_document(opts, args, separator))
 }
 
 fn unbounded(next: &str) -> SemanticError {
@@ -617,8 +635,8 @@ fn unbounded(next: &str) -> SemanticError {
     }
 }
 
-fn absorbed(next: &str) -> AbsorbedExtra {
-    AbsorbedExtra {
+fn absorbed(next: &str) -> SemanticError {
+    SemanticError::AbsorbedExtra {
         path: "opts.xx".to_owned(),
         next: next.to_owned(),
     }
@@ -690,7 +708,7 @@ fn extra_after_a_trailing_spread_must_start_with_a_dash() {
                 cmd.arguments(&strings(&[first, "-v"])),
                 Err(absorbed(first))
             );
-            assert_eq!(cmd.to_argv(&strings(&[first])), Err(absorbed(first)));
+            assert_eq!(cmd.arguments(&strings(&[first])), Err(absorbed(first)));
         }
         for extra in [&["-v"][..], &["-v", "extra"], &["--"]] {
             assert!(cmd.arguments(&strings(extra)).is_ok(), "{extra:?}");
@@ -703,6 +721,13 @@ fn extra_after_a_trailing_spread_must_start_with_a_dash() {
         cmd.arguments(&strings(&["-v"])).unwrap(),
         ["--xx", "a", "-v", "--", "p"]
     );
+}
+
+#[test]
+fn unseparated_args_are_reported_before_extra() {
+    let config = spread_spec(json!({"xx": ["a"]}), json!(["p"]), false);
+
+    assert_eq!(config.arguments(&strings(&["extra"])), Err(unbounded("p")));
 }
 
 #[test]

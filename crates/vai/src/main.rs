@@ -1,8 +1,9 @@
-use std::process::{self, ExitStatus};
+use std::ffi::OsString;
+use std::process::{self, Command, ExitStatus};
 
 use clap::Parser;
 use vai::cli::{Cli, Mode};
-use vai::{load_cmd, render_command, render_shell, to_command};
+use vai::{Cmd, Invocation, load_cmd_config, render_command, render_shell};
 
 fn main() {
     let cli = Cli::parse();
@@ -18,26 +19,30 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<Option<ExitStatus>, vai::Error> {
-    let cmd = load_cmd(&cli.config, cli.format)?;
+    let config = load_cmd_config(&cli.config, cli.format)?;
+    let cmd = |program: Option<&OsString>| {
+        Cmd::try_from(Invocation {
+            config: &config,
+            program: program.map(OsString::as_os_str),
+            extra: &cli.extra,
+        })
+    };
 
     match cli.mode() {
         Mode::Check => {
-            cmd.arguments(&cli.extra)?;
+            cmd(None)?;
             Ok(None)
         }
         Mode::Print => {
-            println!("{}", render_shell(&cmd.to_argv(&cli.extra)?)?);
+            println!("{}", render_shell(&cmd(None)?.argv())?);
             Ok(None)
         }
         Mode::DryRun { program } => {
-            println!(
-                "{}",
-                render_command(&to_command(&cmd, program, &cli.extra)?)?
-            );
+            println!("{}", render_command(&Command::try_from(cmd(program)?)?)?);
             Ok(None)
         }
         Mode::Exec { program } => {
-            let mut command = to_command(&cmd, program, &cli.extra)?;
+            let mut command = Command::try_from(cmd(program)?)?;
             command
                 .status()
                 .map(Some)
