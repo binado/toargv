@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use toargv_spec::{Error, Spec};
+use vai_spec::{Error, Spec};
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()

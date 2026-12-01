@@ -7,17 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.1.2](https://github.com/binado/toargv/compare/v0.1.1...v0.1.2) - 2026-08-14
+## [0.1.2](https://github.com/binado/vai/compare/v0.1.1...v0.1.2) - 2026-08-14
 
 ### Other
 
-- bump toml to 1.0 ([#7](https://github.com/binado/toargv/pull/7))
+- bump toml to 1.0 ([#7](https://github.com/binado/vai/pull/7))
 
-## [0.1.1](https://github.com/binado/toargv/compare/v0.1.0...v0.1.1) - 2026-08-14
+## [0.1.1](https://github.com/binado/vai/compare/v0.1.0...v0.1.1) - 2026-08-14
 
 ### Other
 
-- bump shlex to 2.0 ([#5](https://github.com/binado/toargv/pull/5))
+- bump shlex to 2.0 ([#5](https://github.com/binado/vai/pull/5))
 
 ### Changed
 
@@ -49,5 +49,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   execute commands directly.
 - Publish the pure grammar model, codec, and emitter as `toargv-grammar`.
 
-[Unreleased]: https://github.com/binado/toargv/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/binado/toargv/releases/tag/v0.1.0
+[Unreleased]: https://github.com/binado/vai/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/binado/vai/releases/tag/v0.1.0

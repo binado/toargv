@@ -2,8 +2,8 @@ use std::ffi::OsString;
 use std::process::{self, ExitStatus};
 
 use clap::Parser;
-use toargv::cli::{Cli, Mode};
-use toargv::{command_prefix, execute, full_argv, load_spec, render_shell};
+use vai::cli::{Cli, Mode};
+use vai::{command_prefix, execute, full_argv, load_spec, render_shell};
 
 fn main() {
     let cli = Cli::parse();
@@ -18,7 +18,7 @@ fn main() {
     }
 }
 
-fn run(cli: Cli) -> Result<Option<ExitStatus>, toargv::Error> {
+fn run(cli: Cli) -> Result<Option<ExitStatus>, vai::Error> {
     let spec = load_spec(&cli.config, cli.format)?;
     let arguments = spec.arguments(&cli.extra)?;
 
@@ -28,7 +28,7 @@ fn run(cli: Cli) -> Result<Option<ExitStatus>, toargv::Error> {
         Mode::DryRun { program } => {
             let prefix = command_prefix(&spec, program)?;
             if prefix.is_empty() {
-                return Err(toargv::Error::MissingCommand);
+                return Err(vai::Error::MissingCommand);
             }
             print(&prefix, &arguments)
         }
@@ -36,7 +36,7 @@ fn run(cli: Cli) -> Result<Option<ExitStatus>, toargv::Error> {
     }
 }
 
-fn print(prefix: &[OsString], arguments: &[String]) -> Result<Option<ExitStatus>, toargv::Error> {
+fn print(prefix: &[OsString], arguments: &[String]) -> Result<Option<ExitStatus>, vai::Error> {
     println!("{}", render_shell(&full_argv(prefix, arguments))?);
     Ok(None)
 }

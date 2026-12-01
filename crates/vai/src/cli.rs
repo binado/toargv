@@ -6,13 +6,13 @@ use clap::builder::{OsStringValueParser, TypedValueParser};
 
 use crate::load::Format;
 
-/// Parsed `toargv` command-line arguments.
+/// Parsed `vai` command-line arguments.
 #[derive(Debug, Parser)]
 #[command(
-    name = "toargv",
+    name = "vai",
     version,
     about = "Turn a TOML or JSON file into a command line",
-    override_usage = "toargv <CONFIG> [--format <FORMAT>] \
+    override_usage = "vai <CONFIG> [--format <FORMAT>] \
         [--check | --exec[=<PROGRAM>] [-n]] [-- <EXTRA>...]"
 )]
 pub struct Cli {

@@ -1,13 +1,13 @@
-# toargv-spec
+# vai-spec
 
-`toargv-spec` is the pure library behind
-[`toargv`](https://crates.io/crates/toargv). It provides:
+`vai-spec` is the pure library behind
+[`vai`](https://crates.io/crates/vai). It provides:
 
 - a validated command specification built from a `serde_json::Value`; and
 - its expansion into an ordered argument vector.
 
 The crate performs no filesystem access and does not spawn processes. See the
-[`toargv` repository](https://github.com/binado/toargv) for the file format and
+[`vai` repository](https://github.com/binado/vai) for the file format and
 CLI documentation.
 
 ## License

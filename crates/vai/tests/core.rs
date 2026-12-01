@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use tempfile::tempdir;
-use toargv::{Error, Format, load_config, load_spec, render_shell};
+use vai::{Error, Format, load_config, load_spec, render_shell};
 
 fn shell(arguments: &[&str]) -> String {
     let owned: Vec<String> = arguments.iter().map(|value| value.to_string()).collect();

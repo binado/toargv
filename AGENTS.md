@@ -12,11 +12,11 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 
 # single test / single file
-cargo test -p toargv --test cli prints_the_full_command
-cargo test -p toargv-spec --test spec
+cargo test -p vai --test cli prints_the_full_command
+cargo test -p vai-spec --test spec
 
 # run the CLI without installing
-cargo run -p toargv -- config.toml
+cargo run -p vai -- config.toml
 ```
 
 Pre-commit hooks are managed by [prek](https://github.com/j178/prek) (`prek.toml`, not
@@ -28,13 +28,13 @@ Rust edition 2024 with an MSRV of Rust 1.88.
 
 Two crates, split by whether they touch the outside world:
 
-- **`crates/toargv-spec`** — pure library. No filesystem or process spawning. Owns
+- **`crates/vai-spec`** — pure library. No filesystem or process spawning. Owns
   the command specification model, its validation, and its expansion into argv.
-- **`crates/toargv`** — CLI plus I/O: config loading, format detection, `Command`
+- **`crates/vai`** — CLI plus I/O: config loading, format detection, `Command`
   spawning, exit-code mapping, and shell rendering. Re-exports the spec library as
-  `toargv::spec` so callers see one surface.
+  `vai::spec` so callers see one surface.
 
-toargv reads one complete document. Merging, overrides, and interpolation are out of
+vai reads one complete document. Merging, overrides, and interpolation are out of
 scope. It works with any generator through standard input and `--format`; do not add
 behavior specific to one tool.
 
@@ -81,7 +81,7 @@ exhaustive.
 One flat command, no subcommands (`cli.rs`):
 
 ```text
-toargv <CONFIG> [--format toml|json] [--check | --exec[=PROGRAM] [-n]] [-- EXTRA...]
+vai <CONFIG> [--format toml|json] [--check | --exec[=PROGRAM] [-n]] [-- EXTRA...]
 ```
 
 `--` separates EXTRA, which is passed through unchanged; clap must not consume flags
@@ -117,7 +117,7 @@ supplies the prefix for both.
 
 Tests are integration tests under `tests/`, not `#[cfg(test)]` modules in `src/`.
 Pure tests cover validation and expansion through public APIs and assert error paths.
-CLI tests spawn the real binary with `env!(\"CARGO_BIN_EXE_toargv\")` and tempfile configs, covering
+CLI tests spawn the real binary with `env!(\"CARGO_BIN_EXE_vai\")` and tempfile configs, covering
 argv boundaries, output, errors, exit statuses, and clap separation.
 
 ## Documentation

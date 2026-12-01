@@ -1,4 +1,4 @@
-//! I/O and command execution for the `toargv` configuration-to-command CLI.
+//! I/O and command execution for the `vai` configuration-to-command CLI.
 //!
 //! [`load_spec`] loads a TOML or JSON file describing a command and validates
 //! it. The remaining helpers render or execute the resulting argument vector.
@@ -12,9 +12,9 @@ pub mod error;
 pub mod execute;
 /// Configuration loading.
 pub mod load;
-/// Command specifications re-exported from [`toargv_spec`].
+/// Command specifications re-exported from [`vai_spec`].
 pub mod spec {
-    pub use toargv_spec::*;
+    pub use vai_spec::*;
 }
 
 use std::borrow::Cow;

@@ -47,4 +47,4 @@ jobs:
             grep -Fxq README.md <<<"$listing"
           done
       - name: Verify local CLI installation
-        run: cargo install --path crates/toargv --locked
+        run: cargo install --path crates/vai --locked
