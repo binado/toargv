@@ -101,10 +101,9 @@ impl ToArgv<&[String]> for Cmd {
         }
 
         if let Some(key) = trailing_spread {
-            let absorbed = match extra.first() {
-                Some(next) => Some(next).filter(|next| !next.starts_with('-')).cloned(),
-                None if separator => None,
-                None => args.first().map(ToString::to_string),
+            let absorbed = match args.first() {
+                Some(first) if !separator => Some(first.to_string()),
+                _ => extra.first().filter(|next| !next.starts_with('-')).cloned(),
             };
             if let Some(next) = absorbed {
                 return Err(Error::UnboundedSpread {

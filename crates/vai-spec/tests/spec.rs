@@ -510,15 +510,45 @@ fn a_trailing_spread_cannot_absorb_args_or_extra() {
             next: "p".to_owned(),
         }
     );
-    assert!(cmd.arguments(&strings(&["extra"])).is_err());
-    assert_eq!(
-        cmd.arguments(&strings(&["-v", "extra"])).unwrap(),
-        ["--xx", "a", "-v", "extra", "p"]
-    );
+    // EXTRA cannot stand in for the separator.
+    for extra in [&["extra"][..], &["-v"], &["-v", "extra"], &["--"]] {
+        assert!(cmd.arguments(&strings(extra)).is_err(), "{extra:?}");
+    }
+}
 
-    // A dashed positional is not a boundary.
-    let dashed = spread_spec(json!({"xx": ["a"]}), json!(["-p"]), false);
-    assert!(dashed.arguments(&[]).is_err());
+#[test]
+fn dashed_args_do_not_bound_a_trailing_spread() {
+    for first in ["-p", "--"] {
+        let cmd = spread_spec(json!({"xx": ["a"]}), json!([first]), false);
+        assert!(cmd.arguments(&[]).is_err(), "{first}");
+    }
+}
+
+#[test]
+fn an_option_style_can_make_a_spread() {
+    let cmd = Cmd::from_value(&json!({
+        "opts": {"xx": {"value": ["a"], "list": "spread"}}, "args": ["p"],
+    }))
+    .unwrap();
+    assert!(matches!(
+        cmd.arguments(&[]),
+        Err(Error::UnboundedSpread { path, .. }) if path == "opts.xx"
+    ));
+}
+
+#[test]
+fn an_option_style_can_override_a_file_wide_spread() {
+    for list in [json!("repeat"), json!({"join": ","})] {
+        let cmd = spread_spec(
+            json!({"xx": {"value": ["a"], "list": list}}),
+            json!(["p"]),
+            false,
+        );
+        assert_eq!(
+            cmd.arguments(&strings(&["extra"])).unwrap(),
+            ["--xx", "a", "extra", "p"]
+        );
+    }
 }
 
 #[test]

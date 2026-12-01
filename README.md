@@ -126,9 +126,11 @@ under `[opts]` and put the original option value in `value`. For example, combin
 `[style.opts.output]` into `output = { value = "out.txt", assign = "equals" }`
 under `[opts]`. Remove the old style table.
 
-A spread has no visible end. If the last emitted option is a spread, the next
-token must be the `--` separator or an EXTRA argument starting with `-`. It is an
-error for any other EXTRA argument, or for `args`, to follow it directly.
+A spread has no visible end. If the last emitted option is a spread:
+
+- `args`, if nonempty, need `style.separator`. This holds whatever EXTRA
+  contains, and also for `args` that start with `-`.
+- The first EXTRA argument, if any, must start with `-`.
 
 ## Usage
 
