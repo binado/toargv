@@ -1,32 +1,35 @@
 # toargv
 
-`toargv` expands values from a TOML or JSON configuration into an ordered
-argument vector. The template is written as ordinary command-line arguments,
-so its literals, ordering, and argument boundaries are visible at the call
-site.
+`toargv` turns a TOML or JSON file into a command line. The file describes the
+whole invocation: the program, its options, and its positional arguments. It can
+be tracked, diffed, and layered like any other configuration.
 
 ## Example
 
-Given `config.toml`:
+Given `build.toml`:
 
 ```toml
-output = "results"
+command = ["external-cli", "build"]
+args = ["in.txt", "out.txt"]
+
+[opts]
+versions = [1, 2, 3]
 verbose = true
-files = ["first.csv", "second file.csv"]
+
+[style]
+separator = true
+
+[style.opts]
+versions = { list = { join = "," } }
 ```
 
-Expand a template:
+Print the command, or run it:
 
 ```console
-$ toargv config.toml -- \
-    --output '{output}' \
-    '{?verbose:-v}' \
-    '{*files:--input}'
---output results -v --input first.csv --input 'second file.csv'
+$ toargv build.toml
+external-cli build --versions '1,2,3' --verbose -- in.txt out.txt
+$ toargv build.toml --run
 ```
-
-Quotes around placeholders protect them from the invoking shell. They are not
-part of the template argument.
 
 ## Installation
 
@@ -40,106 +43,162 @@ To install a checkout instead:
 cargo install --path crates/toargv
 ```
 
+## File format
+
+The top level accepts four keys, all optional. Any other key is an error, and
+so is an unknown key inside `style`.
+
+| Key | Value |
+| --- | --- |
+| `command` | Nonempty array of strings. The first is the program and cannot be empty. |
+| `opts` | Table of options. |
+| `args` | Array of strings and numbers: the positional arguments. |
+| `style` | How options are written. |
+
+The output order is always:
+
+1. `command`
+2. `opts`, in file order
+3. EXTRA arguments from the command line
+4. `--`, if `style.separator` is true and `args` is nonempty
+5. `args`
+
+In TOML, `command` and `args` must come before the first table header.
+Otherwise they belong to that table: `opts.command` and `opts.args` are always
+errors. If the program has a real `--args` option, use another key with
+`flag = "--args"` in its style.
+
+JSON null for a top-level or style key means unset.
+
+### Options
+
+A one-character key becomes `-k`; any longer key becomes `--key`. Underscores
+and dashes are not converted. Keys cannot be empty or start with `-`.
+
+| Value | Output |
+| --- | --- |
+| String or number | The flag and the value. An empty string is kept. |
+| Boolean | Depends on the `bool` style. |
+| Array of strings, numbers, and booleans | Depends on the `list` style. Booleans become `true` or `false`. |
+| Empty array or null | Nothing. |
+| Table, nested array, or null inside an array | Error. |
+
+TOML dates and times are strings. Non-finite TOML floats are errors.
+
+Numbers are parsed and then printed, so `version = 1.10` becomes `1.1`. Quote
+values whose spelling matters: `version = "1.10"`.
+
+### Style
+
+Keys in `[style]` apply to the whole file. Keys in `[style.opts.<name>]` apply to
+`opts.<name>` and take precedence.
+
+| Key | Scope | Values (default first) |
+| --- | --- | --- |
+| `list` | file, option | `"repeat"`, `"spread"`, `{ join = "," }` |
+| `bool` | file, option | `"flag"`, `"negate"`, `"value"` |
+| `assign` | file, option | `"space"`, `"equals"` |
+| `separator` | file | `false`, `true` |
+| `flag` | option | The exact flag to write |
+
+| Style | Input | Output |
+| --- | --- | --- |
+| `list = "repeat"` | `x1 = ["a", "b"]` | `--x1 a --x1 b` |
+| `list = "spread"` | `x1 = ["a", "b"]` | `--x1 a b` |
+| `list = { join = "," }` | `x1 = ["a", "b"]` | `--x1 a,b` |
+| `bool = "flag"` | `x1 = true` / `false` | `--x1` / nothing |
+| `bool = "negate"` | `x1 = true` / `false` | `--x1` / `--no-x1` |
+| `bool = "value"` | `x1 = true` / `false` | `--x1 true` / `--x1 false` |
+| `assign = "equals"` | `x1 = "a"` | `--x1=a` |
+
+- `spread` ignores `assign`.
+- `join` needs a nonempty separator. An element containing the separator is an
+  error.
+- `negate` needs a flag starting with `--`. Only boolean options are checked, so
+  `j = 4` still works when `negate` is set for the whole file.
+- A flag must start with `-`, cannot be `-` or `--`, and cannot contain `=`,
+  whitespace, or NUL.
+- A `[style.opts.<name>]` entry is validated even if `opts.<name>` is absent.
+
+A spread has no visible end. If the last emitted option is a spread, the next
+token must be the `--` separator or an EXTRA argument starting with `-`. It is an
+error for any other EXTRA argument, or for `args`, to follow it directly.
+
 ## Usage
 
 ```text
-toargv <CONFIG> [--check] [-n] [--exec <PROGRAM>] -- [TEMPLATE]...
+toargv [CONFIG] [--format toml|json] [--check | --run | --exec PROGRAM [-n]] [-- EXTRA...]
 ```
 
-- `--` ends toargv's options. Every following argument is one template
-  argument, even when it begins with `-`.
-- With no execution option, the expanded argv is printed as shell-safe syntax.
-- `--exec PROGRAM` runs `PROGRAM` directly with the expanded arguments. No
-  shell is involved.
-- `-n`, `--dry-run` prints the full command instead of running it. It requires
-  `--exec`.
-- `--check` parses and expands the template without printing anything. It
-  conflicts with `-n` and `--exec`.
-- An omitted or empty template is valid and expands to an empty argv.
+- `CONFIG` is a path, or `-` for standard input. If omitted, `KNF_CONFIG_PATH`
+  is used.
+- `--format` overrides the case-sensitive `.toml` or `.json` extension. It is
+  required for `-` and for paths without an extension, such as `<(command)`.
+- With no mode option, the command is printed as shell syntax. Without `command`
+  in the file, only the arguments are printed.
+- `--run` runs the file's `command`, which must be present.
+- `-e`, `--exec PROGRAM` runs `PROGRAM` with the arguments. It is an error if the
+  file sets `command`.
+- `-n`, `--dry-run` prints the `--exec` command instead of running it.
+- `-c`, `--check` validates the file and EXTRA without printing anything.
+- Everything after `--` is EXTRA, passed through unchanged.
 
-Configuration format is selected from the case-sensitive `.toml` or `.json`
-extension. TOML datetimes are emitted as strings.
+Programs are spawned directly, without a shell, so spaces and metacharacters stay
+inside their arguments. The child's exit status is returned. Printed output is
+quoted for a shell, so pasting it reproduces the same arguments.
 
-## Template syntax
+Printed output contains every value in the file. Keep secrets out of it, and out
+of argument lists in general, which other processes can read.
 
-Each argument after `--` is either a literal, an interpolated argument, or a
-whole-argument directive:
+## Layering with knf
 
-| Syntax | Requirement | Expansion |
-| --- | --- | --- |
-| `{path}` | Scalar | The scalar as text |
-| `{path:-default}` | Scalar, missing, or null | The scalar, or `default` for missing/null |
-| `{path...}` | Array of scalars | One argument per array element |
-| `{?path:-v}` | Boolean | `-v` when true, nothing when false |
-| `{*path:--file}` | Array of scalars | `--file value` for every element |
-
-Scalar placeholders and defaults can be embedded in a larger argument:
+toargv reads one resolved document. Use [knf](https://github.com/binado/knf) to
+merge a base file with case files, override values, and resolve references:
 
 ```sh
-toargv config.toml -- \
-  '--output={directory}/{name}.txt' \
-  '--jobs={jobs:-4}'
+# run a case
+knf base.toml case.toml --exec -- toargv --run
+
+# print it (bash and zsh)
+toargv <(knf base.toml case.toml) --format toml
+
+# drop an option
+knf base.toml -c opts.output=false --exec -- toargv
+
+# replace the positional arguments
+knf base.toml -c 'args=["x"]' --exec -- toargv
 ```
 
-Several scalar placeholders may appear in the same argument. Argument
-boundaries never change during scalar interpolation.
+`toargv --run -- EXTRA` appends one-off arguments after the options.
 
-Spread, conditional, and repeated-pair placeholders can produce zero or
-multiple arguments, so each must occupy its entire template argument:
+- **Removing an option:** knf cannot delete keys, and TOML has no null, so set
+  the option to `false`. This works for any option under the default
+  `bool = "flag"`. Under `negate` or `value`, `false` emits something; use `[]`
+  instead, which always emits nothing.
+- **Arrays:** knf replaces arrays, including `args`, instead of appending.
+- **Order:** options follow file order. Formatters that sort keys change the
+  resulting command.
 
-```sh
-# ["a", "b"] becomes: --files a b
-toargv config.toml -- --files '{files...}'
+## Migrating from 0.1
 
-# ["a", "b"] becomes: --file a --file b
-toargv config.toml -- '{*files:--file}'
-```
+Version 0.2 removes templates. Arguments after `--` are now passed through
+unchanged, and placeholders are not expanded. Move the template into the file:
 
-Conditional and repeated-pair output must be a valid `-x` or `--name` option
-token. Empty arrays emit nothing.
+| 0.1 template | 0.2 file |
+| --- | --- |
+| `--output '{output}'` | `opts.output = "..."` |
+| `'--output={output}'` | Same, with `assign = "equals"` |
+| `'{?verbose:-v}'` | `opts.v = true` |
+| `'{*files:--file}'` | `opts.file = [...]` |
+| `--files '{files...}'` | `opts.files = [...]` with `list = "spread"` |
+| `'{input}'` | An element of `args` |
+| `'{jobs:-4}'` | `opts.jobs = 4` in a base file, overridden with knf |
+| `'{dir}/{name}.txt'` | `"${dir}/${name}.txt"` with `knf -i --with values.toml` |
+| `--exec program -- sub` | `command = ["program", "sub"]` and `--run` |
 
-### Paths and values
-
-Paths are raw dotted paths through objects and tables. `{foo}` reads the root
-key `foo`; `{config.foo}` reads a nested `config.foo` value. Array indexes and
-escaping dots in key names are not supported.
-
-Missing and null values are errors except in a scalar placeholder with a
-default. A default does not replace `false`, `0`, an empty string, or an empty
-array. Defaults are literal strings.
-
-Strings, numbers, and booleans are scalar values. Objects cannot be expanded.
-Arrays require spread or repeated-pair syntax.
-
-### Literal braces
-
-Double braces emit literal braces:
-
-```text
-{{literal}}       -> {literal}
-{{{name}}}        -> {<expanded name>}
-```
-
-Unmatched braces, empty paths, malformed operators, and multi-argument
-directives embedded in other text are errors. Errors identify the one-based
-template argument and byte offset.
-
-## Execution
-
-Use `--exec` before the separator and put all fixed and expanded child
-arguments in the template:
-
-```sh
-toargv config.toml --exec program -- \
-  fixed-argument \
-  --output '{output}' \
-  '{files...}'
-```
-
-The program is spawned directly. Spaces and shell metacharacters in
-configuration values remain inside their original argv entries. The default
-printed form provides the opposite guarantee: it is deliberately quoted shell
-syntax so that copy-paste or `eval` reproduces the same argument vector.
+Values other than `command`, `opts`, `args`, and `style` are no longer allowed at
+the top level. Keep them in a separate file and refer to them with knf's
+`--with`.
 
 ## License
 
