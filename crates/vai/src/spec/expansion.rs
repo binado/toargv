@@ -1,4 +1,4 @@
-use super::config::{Array, CmdConfig, Scalar, Table};
+use super::config::{CmdConfig, Scalar, Table};
 use super::expand::{Group, expand};
 use super::style::Style;
 use super::{SemanticError, path};
@@ -25,7 +25,7 @@ impl CmdConfig {
     /// - nonempty `args` need `style.separator`, whatever `extra` contains, and
     /// - the first extra argument, if any, must start with `-`.
     pub fn expand(&self, extra: &[String]) -> Result<Expansion, SemanticError> {
-        let command = command(self.command.as_ref())?;
+        let command = command(self.command.as_deref())?;
 
         let default = Style::default();
         let style = self.style.as_ref().map_or(&default, |Table(style)| style);
@@ -38,7 +38,7 @@ impl CmdConfig {
             groups.extend(expand(key, opt, style)?);
         }
 
-        let args = positionals(self.args.as_ref())?;
+        let args = positionals(self.args.as_deref())?;
         let separator = style.separator.unwrap_or_default();
         if let Some(Group::Spread { key, .. }) = groups.last() {
             let path = || path::child("opts", key);
@@ -66,8 +66,8 @@ impl CmdConfig {
     }
 }
 
-fn command(command: Option<&Array<String>>) -> Result<Vec<String>, SemanticError> {
-    let Some(Array(command)) = command else {
+fn command(command: Option<&[String]>) -> Result<Vec<String>, SemanticError> {
+    let Some(command) = command else {
         return Ok(Vec::new());
     };
     match command.first() {
@@ -79,13 +79,13 @@ fn command(command: Option<&Array<String>>) -> Result<Vec<String>, SemanticError
             "command[0]",
             "the program cannot be empty",
         )),
-        Some(_) => Ok(command.clone()),
+        Some(_) => Ok(command.to_vec()),
     }
 }
 
-fn positionals(args: Option<&Array<Scalar>>) -> Result<Vec<String>, SemanticError> {
-    let args = args.map_or(&[][..], |Array(args)| args);
-    args.iter()
+fn positionals(args: Option<&[Scalar]>) -> Result<Vec<String>, SemanticError> {
+    args.unwrap_or_default()
+        .iter()
         .enumerate()
         .map(|(index, arg)| match arg {
             Scalar::String(_) | Scalar::Number(_) => Ok(arg.to_string()),

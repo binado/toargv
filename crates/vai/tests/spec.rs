@@ -365,8 +365,8 @@ fn containers_must_have_the_right_type() {
             "style",
             "a table",
         ),
-        (json!({"args": "x"}), "args", "an array"),
-        (json!({"command": "x"}), "command", "an array"),
+        (json!({"args": "x"}), "args", "a sequence"),
+        (json!({"command": "x"}), "command", "a sequence"),
     ] {
         let error = schema_error(value);
         assert_eq!(error.path, path, "{error}");
