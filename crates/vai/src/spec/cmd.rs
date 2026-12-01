@@ -1,8 +1,8 @@
 use serde_json::Value;
 
-use crate::config::{Array, CmdConfig, Scalar, Table};
-use crate::expand::{Group, expand};
-use crate::{AbsorbedExtra, Error, SemanticError, path};
+use super::config::{Array, CmdConfig, Scalar, Table};
+use super::expand::{Group, expand};
+use super::{AbsorbedExtra, Error, SemanticError, path};
 
 /// A command specification that can be expanded into an argument vector.
 #[derive(Clone, Debug, Eq, PartialEq)]

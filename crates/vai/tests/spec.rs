@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use vai_spec::{AbsorbedExtra, Cmd, Error, SchemaError, SemanticError};
+use vai::spec::{AbsorbedExtra, Cmd, Error, SchemaError, SemanticError};
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()

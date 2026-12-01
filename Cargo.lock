@@ -422,23 +422,14 @@ name = "vai"
 version = "0.1.2"
 dependencies = [
  "clap",
- "serde_json",
- "shlex",
- "tempfile",
- "thiserror",
- "toml",
- "vai-spec",
-]
-
-[[package]]
-name = "vai-spec"
-version = "0.1.2"
-dependencies = [
  "indexmap",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "shlex",
+ "tempfile",
  "thiserror",
+ "toml",
 ]
 
 [[package]]

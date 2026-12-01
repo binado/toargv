@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/vai", "crates/vai-spec"]
+members = ["crates/vai"]
 resolver = "2"
 
 [workspace.package]
@@ -8,6 +8,3 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/binado/vai"
-
-[workspace.dependencies]
-vai-spec = { version = "0.1.2", path = "crates/vai-spec" }

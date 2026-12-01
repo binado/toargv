@@ -19,7 +19,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 # single test / single file
 cargo test -p vai --test cli prints_the_full_command
-cargo test -p vai-spec --test spec
+cargo test -p vai --test spec
 
 # run the CLI without installing
 cargo run -p vai -- config.toml
@@ -27,13 +27,14 @@ cargo run -p vai -- config.toml
 
 ## Architecture
 
-Two crates, split by whether they touch the outside world:
+One crate, `crates/vai`, with a library and the CLI binary:
 
-- **`crates/vai-spec`** — pure library. No filesystem or process spawning. Owns
-  the command specification model, its validation, and its expansion into argv.
-- **`crates/vai`** — CLI plus I/O: config loading, format detection, `Command`
-  spawning, exit-code mapping, and shell rendering. Re-exports the spec library as
-  `vai::spec` so callers see one surface.
+- **`src/spec/`** (`vai::spec`) — the command specification model, its
+  validation, and its expansion into arguments. It does no I/O: keep it free of the
+  filesystem, process, and clap types.
+- **The rest of the library** — config loading and format detection (`load.rs`),
+  building the process (`command.rs`), shell rendering, and the CLI types (`cli.rs`).
+- **`main.rs`** — spawns the process and maps its exit status.
 
 vai reads one complete document. Merging, overrides, and interpolation are out of
 scope. It works with any generator through standard input and `--format`; do not add
@@ -65,8 +66,8 @@ non-finite floats are errors). Format comes from `--format`, else the
 case-sensitive `.toml`/`.json` extension. Standard input (`-`) and extensionless
 paths require `--format`.
 
-Options are emitted in file order. Both crates therefore enable `preserve_order` on
-`serde_json`, and the CLI on `toml`. Tests use non-alphabetical keys to catch its loss.
+Options are emitted in file order. The crate therefore enables `preserve_order` on
+`serde_json` and `toml`. Tests use non-alphabetical keys to catch its loss.
 
 ### The command model
 
@@ -74,18 +75,18 @@ Options are emitted in file order. Both crates therefore enable `preserve_order`
 invalid `Cmd` cannot be constructed. Only the check on the first EXTRA argument
 after a final spread waits for `Cmd::arguments`.
 
-- `config.rs`: the schema, `CmdConfig`. Structure only. `Table` and `Array`
+- `spec/config.rs`: the schema, `CmdConfig`. Structure only. `Table` and `Array`
   require those forms for the root and `style`, because derived structs also
   accept arrays. Hand-written visitors keep
   serde internals out of messages; do not use `#[serde(untagged)]`.
-- `cmd.rs`: the semantic conversion, in order: `command`, file style, options in
+- `spec/cmd.rs`: the semantic conversion, in order: `command`, file style, options in
   file order, `args`, and the spread rule. Also assembles the output.
-- `expand.rs`: validation of one option and its expansion into a group of
+- `spec/expand.rs`: validation of one option and its expansion into a group of
   arguments. An option that emits nothing is validated all the same.
-- `style.rs`: style types, their validation, and the `Flag` validator shared by
+- `spec/style.rs`: style types, their validation, and the `Flag` validator shared by
   derived and overridden flags.
-- `error.rs`: the schema, semantic, and invocation errors.
-- `path.rs`: configuration paths for errors.
+- `spec/error.rs`: the schema, semantic, and invocation errors.
+- `spec/path.rs`: configuration paths for errors.
 
 Output order is `command`, `opts`, EXTRA, optional `--`, `args`. Unknown keys are
 errors at every fixed-schema level. Null means unset for top-level keys, style
@@ -95,10 +96,10 @@ option must have a `value` key, and arrays cannot contain null.
 Errors are structured and carry the configuration path (`opts.versions[1]`).
 Preserve those diagnostics when adding keys.
 
-**Adding a style key means touching these places:** `style.rs`, `config.rs` (a
-per-option override is a field of `Styled`), `expand.rs`, the integration tests,
+**Adding a style key means touching these places:** `spec/style.rs`, `spec/config.rs` (a
+per-option override is a field of `Styled`), `spec/expand.rs`, the integration tests,
 and the README tables. A file-wide value that needs validation is also checked in
-`cmd.rs`. Keep model fields private and matches exhaustive.
+`spec/cmd.rs`. Keep model fields private and matches exhaustive.
 
 ### The CLI surface
 

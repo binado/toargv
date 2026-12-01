@@ -1,6 +1,6 @@
-use crate::config::{Leaf, Opt, Scalar};
-use crate::style::{Assign, BoolStyle, Flag, ListStyle, Style};
-use crate::{SemanticError, path};
+use super::config::{Leaf, Opt, Scalar};
+use super::style::{Assign, BoolStyle, Flag, ListStyle, Style};
+use super::{SemanticError, path};
 
 /// The arguments one option emits.
 #[derive(Clone, Debug, Eq, PartialEq)]

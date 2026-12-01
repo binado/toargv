@@ -12,10 +12,8 @@ pub mod command;
 pub mod error;
 /// Configuration loading.
 pub mod load;
-/// Command specifications re-exported from [`vai_spec`].
-pub mod spec {
-    pub use vai_spec::*;
-}
+/// The command specification: its schema, validation, and expansion.
+pub mod spec;
 
 use std::borrow::Cow;
 use std::path::Path;

@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use thiserror::Error as ThisError;
 
-use crate::SemanticError;
+use super::SemanticError;
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]

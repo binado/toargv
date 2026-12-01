@@ -1,5 +1,5 @@
 //! The shape of a configuration document, as [`CmdConfig`]. What its values mean is checked when
-//! it is converted into a [`Cmd`](crate::Cmd).
+//! it is converted into a [`Cmd`](super::Cmd).
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -11,8 +11,8 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Number, Value};
 use serde_path_to_error::Segment;
 
-use crate::style::{Assign, BoolStyle, ListStyle, Style};
-use crate::{SchemaError, path};
+use super::style::{Assign, BoolStyle, ListStyle, Style};
+use super::{SchemaError, path};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

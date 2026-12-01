@@ -1,4 +1,4 @@
-//! Command specifications for [`vai`](https://crates.io/crates/vai).
+//! Command specifications.
 //!
 //! A [`Cmd`] is built from a [`serde_json::Value`] document describing a
 //! command, its options, and its positional arguments. It expands into an
@@ -6,11 +6,11 @@
 //!
 //! Building one checks the document's schema, then what its values mean; see
 //! [`Error`]. Expansion can then fail only on the extra arguments; see
-//! [`AbsorbedExtra`].
+//! [`AbsorbedExtra`](crate::spec::AbsorbedExtra).
 //!
 //! ```
 //! use serde_json::json;
-//! use vai_spec::Cmd;
+//! use vai::spec::Cmd;
 //!
 //! let cmd = Cmd::from_value(&json!({
 //!     "command": ["external-cli", "build"],
@@ -25,8 +25,6 @@
 //! );
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
-#![warn(missing_docs)]
-
 mod cmd;
 mod config;
 /// Errors returned by specification parsing and expansion.
