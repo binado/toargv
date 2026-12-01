@@ -1,6 +1,6 @@
-# toargv
+# vai
 
-`toargv` turns a TOML or JSON file into a command line. The file describes the
+`vai` turns a TOML or JSON file into a command line. The file describes the
 whole invocation: the program, its options, and its positional arguments. It can
 be tracked, diffed, and layered like any other configuration.
 
@@ -26,21 +26,21 @@ versions = { list = { join = "," } }
 Print the command, or run it:
 
 ```console
-$ toargv build.toml
+$ vai build.toml
 external-cli build --versions '1,2,3' --verbose -- in.txt out.txt
-$ toargv build.toml --exec
+$ vai build.toml --exec
 ```
 
 ## Installation
 
 ```sh
-cargo install toargv
+cargo install vai
 ```
 
 To install a checkout instead:
 
 ```sh
-cargo install --path crates/toargv
+cargo install --path crates/vai
 ```
 
 ## File format
@@ -127,7 +127,7 @@ error for any other EXTRA argument, or for `args`, to follow it directly.
 ## Usage
 
 ```text
-toargv <CONFIG> [--format toml|json] [--check | --exec[=PROGRAM] [-n]] [-- EXTRA...]
+vai <CONFIG> [--format toml|json] [--check | --exec[=PROGRAM] [-n]] [-- EXTRA...]
 ```
 
 - `CONFIG` is a path, or `-` for standard input.
@@ -151,13 +151,13 @@ of argument lists in general, which other processes can read.
 
 ## Generated configurations
 
-toargv reads one complete document. It does not merge files, override values, or
+vai reads one complete document. It does not merge files, override values, or
 interpolate. Any program that writes TOML or JSON can supply the document, through
 standard input or a path:
 
 ```sh
-generate | toargv - --format json
-toargv <(generate) --format json --exec   # bash and zsh
+generate | vai - --format json
+vai <(generate) --format json --exec   # bash and zsh
 ```
 
 Programs run from `-` inherit the consumed standard input; use a path if they
@@ -168,7 +168,7 @@ For example, with [knf](https://github.com/binado/knf) to merge a base file with
 case file:
 
 ```sh
-toargv <(knf base.toml case.toml) --format toml --exec
+vai <(knf base.toml case.toml) --format toml --exec
 ```
 
 To drop an option inherited from a base file, set it to `[]`, which emits nothing

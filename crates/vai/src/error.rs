@@ -33,7 +33,7 @@ pub enum Error {
 
     /// Specification validation or argument expansion failed.
     #[error(transparent)]
-    Spec(#[from] toargv_spec::Error),
+    Spec(#[from] vai_spec::Error),
 
     /// The configuration format cannot be inferred and was not given.
     #[error("cannot infer the format of `{0}`: pass --format toml or --format json")]

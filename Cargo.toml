@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/toargv", "crates/toargv-spec"]
+members = ["crates/vai", "crates/vai-spec"]
 resolver = "2"
 
 [workspace.package]
@@ -7,7 +7,7 @@ version = "0.1.2"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
-repository = "https://github.com/binado/toargv"
+repository = "https://github.com/binado/vai"
 
 [workspace.dependencies]
-toargv-spec = { version = "0.1.2", path = "crates/toargv-spec" }
+vai-spec = { version = "0.1.2", path = "crates/vai-spec" }

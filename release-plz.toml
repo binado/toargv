@@ -9,16 +9,16 @@ git_tag_enable = false
 git_release_enable = false
 
 [[package]]
-name = "toargv"
-version_group = "toargv"
+name = "vai"
+version_group = "vai"
 changelog_path = "CHANGELOG.md"
-changelog_include = ["toargv-spec"]
+changelog_include = ["vai-spec"]
 git_tag_enable = true
 git_tag_name = "v{{ version }}"
 git_release_enable = true
 git_release_name = "v{{ version }}"
 
 [[package]]
-name = "toargv-spec"
-version_group = "toargv"
+name = "vai-spec"
+version_group = "vai"
 changelog_update = false

@@ -1,4 +1,4 @@
-//! Command specifications for [`toargv`](https://crates.io/crates/toargv).
+//! Command specifications for [`vai`](https://crates.io/crates/vai).
 //!
 //! A [`Spec`] is built from a [`serde_json::Value`] document describing a
 //! command, its options, and its positional arguments. It expands into an
@@ -6,7 +6,7 @@
 //!
 //! ```
 //! use serde_json::json;
-//! use toargv_spec::Spec;
+//! use vai_spec::Spec;
 //!
 //! let spec = Spec::from_value(&json!({
 //!     "command": ["external-cli", "build"],
@@ -19,7 +19,7 @@
 //!     spec.arguments(&[])?,
 //!     ["--output", "result.txt", "--verbose", "in.txt"]
 //! );
-//! # Ok::<(), toargv_spec::Error>(())
+//! # Ok::<(), vai_spec::Error>(())
 //! ```
 #![warn(missing_docs)]
 
