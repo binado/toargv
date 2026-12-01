@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/binado/toargv/compare/v0.1.2...v0.2.0) - 2026-12-01
+
+### Added
+
+- [**breaking**] describe commands in the config file ([#12](https://github.com/binado/toargv/pull/12))
+
+### Other
+
+- drop redundant homepage from manifests ([#14](https://github.com/binado/toargv/pull/14))
+
 ## [0.1.2](https://github.com/binado/toargv/compare/v0.1.1...v0.1.2) - 2026-08-14
 
 ### Other
