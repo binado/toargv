@@ -1,15 +1,15 @@
 //! I/O and command execution for the `vai` configuration-to-command CLI.
 //!
 //! [`load_cmd`] reads a TOML or JSON file into a [`Cmd`]. [`to_command`] turns
-//! it into the process to [`execute()`], or to print with [`render_command`].
+//! it into the process to run, or to print with [`render_command`].
 #![warn(missing_docs)]
 
 /// Command-line parsing and resolved output modes.
 pub mod cli;
+/// The process built from a specification.
+pub mod command;
 /// Errors returned by loading, rendering, and execution.
 pub mod error;
-/// Direct process execution without a shell.
-pub mod execute;
 /// Configuration loading.
 pub mod load;
 /// Command specifications re-exported from [`vai_spec`].
@@ -21,8 +21,8 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::process::Command;
 
+pub use command::to_command;
 pub use error::Error;
-pub use execute::{execute, to_command};
 pub use load::{Format, load_config};
 pub use spec::Cmd;
 
@@ -52,7 +52,7 @@ pub fn render_shell(arguments: &[String]) -> Result<String, Error> {
 }
 
 /// Renders the program and arguments of a command as shell syntax, which is
-/// what [`execute()`] would run.
+/// what the process would run.
 ///
 /// Returns [`Error::Unquotable`] under the same conditions as [`render_shell`].
 /// Arguments that are not valid UTF-8 are converted lossily.

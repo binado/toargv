@@ -2,7 +2,7 @@ use std::process::{self, ExitStatus};
 
 use clap::Parser;
 use vai::cli::{Cli, Mode};
-use vai::{execute, load_cmd, render_command, render_shell, to_command};
+use vai::{load_cmd, render_command, render_shell, to_command};
 
 fn main() {
     let cli = Cli::parse();
@@ -36,7 +36,16 @@ fn run(cli: Cli) -> Result<Option<ExitStatus>, vai::Error> {
             );
             Ok(None)
         }
-        Mode::Exec { program } => execute(to_command(&cmd, program, &cli.extra)?).map(Some),
+        Mode::Exec { program } => {
+            let mut command = to_command(&cmd, program, &cli.extra)?;
+            command
+                .status()
+                .map(Some)
+                .map_err(|source| vai::Error::Execute {
+                    program: command.get_program().to_string_lossy().into_owned(),
+                    source,
+                })
+        }
     }
 }
 

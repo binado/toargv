@@ -1,9 +1,9 @@
 use std::ffi::OsString;
-use std::process::{Command, ExitStatus};
+use std::process::Command;
 
 use crate::{Cmd, Error};
 
-/// Builds the process that `--exec` runs and `--dry-run` prints.
+/// Builds the process that `--exec` runs and `--dry-run` prints, without a shell.
 ///
 /// The program is `program` if given, otherwise the first element of the
 /// specification's `command`; the rest of `command` follows, then the expanded
@@ -26,14 +26,4 @@ pub fn to_command(
     let mut command = Command::new(program);
     command.args(leading).args(cmd.arguments(extra)?);
     Ok(command)
-}
-
-/// Runs a command directly and returns its status.
-///
-/// No shell is involved. The returned status is the child process's status.
-pub fn execute(mut command: Command) -> Result<ExitStatus, Error> {
-    command.status().map_err(|source| Error::Execute {
-        program: command.get_program().to_string_lossy().into_owned(),
-        source,
-    })
 }

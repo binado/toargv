@@ -126,8 +126,8 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
 
 ### Output modes and the shell
 
-- **Execution never goes through a shell.** `execute.rs` appends expanded arguments
-  and spawns the program directly. Spaces and metacharacters remain inside their argv
+- **Execution never goes through a shell.** `command.rs` appends expanded arguments
+  to the program, and `main.rs` spawns it directly. Spaces and metacharacters remain inside their argv
   entries. Unix signal termination maps to `128 + signal`.
 - **Printing is deliberately shell syntax.** `render_shell` quotes each argument with
   `shlex::try_quote`. Use only the `try_*` API; deprecated plain quoting APIs have
