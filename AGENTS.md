@@ -10,6 +10,8 @@ This file provides guidance to AI agents when working with code in this reposito
 ## Commands
 
 ```sh
+mise run ci # format-check + lint + test + build + doc
+
 cargo build --workspace
 cargo test --workspace
 cargo fmt --all
