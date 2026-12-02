@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `--exec` prints each command to standard error, in the same form as `-n`, before running it ([#30](https://github.com/binado/vai/pull/30))
 - `--keep-going` runs every command after a failure and exits with the status of the first one that failed ([#30](https://github.com/binado/vai/pull/30))
-- `--jobs N` (`-j N`) runs up to N commands at once. Each command's output goes to its own log under `.vai/logs/<UTC time>/`, a progress display shows running and finished commands, and Ctrl-C stops new commands and exits with status 130 ([#31](https://github.com/binado/vai/pull/31))
+- `--jobs N` (`-j N`) runs up to N commands at once. Each command's output goes to its own log under `<UTC time>/` in the log directory, a progress display shows running and finished commands, and Ctrl-C stops new commands and exits with status 130 ([#31](https://github.com/binado/vai/pull/31))
 
 ### Changed
 
