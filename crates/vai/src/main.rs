@@ -9,7 +9,7 @@ use std::os::unix::process::ExitStatusExt;
 use clap::Parser;
 use cli::{Cli, Mode};
 use exec::Outcome;
-use vai::{Template, expand, load_config, render_command, render_shell};
+use vai::{Cmd, Template, expand, load_config, render_command, render_shell};
 
 /// The shell convention for termination by SIGINT.
 const INTERRUPTED: i32 = 130;
@@ -43,6 +43,12 @@ fn run(cli: Cli) -> Result<Outcome, vai::Error> {
             for line in lines {
                 println!("{line}");
             }
+            Ok(Outcome::Success)
+        }
+        Mode::Json => {
+            let argv: Vec<_> = commands.iter().map(Cmd::argv).collect();
+            let json = serde_json::to_string(&argv).expect("argv strings serialize to JSON");
+            println!("{json}");
             Ok(Outcome::Success)
         }
         Mode::DryRun => {
