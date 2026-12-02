@@ -17,6 +17,8 @@ pub mod expand;
 /// Configuration loading.
 pub mod load;
 mod lookup;
+/// The glob language inside a placeholder.
+pub mod pattern;
 /// Placeholder grammar.
 pub mod template;
 
