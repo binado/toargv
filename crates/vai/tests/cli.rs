@@ -736,6 +736,34 @@ fn jobs_prints_plain_status_lines_without_a_terminal() {
     assert!(!lines.contains(&"tail-0"), "{stderr}");
 }
 
+#[cfg(unix)]
+#[test]
+fn jobs_shows_only_the_last_lines_of_a_large_failed_log() {
+    let (directory, config) = fixture("code = \"1\"\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "--jobs",
+            "1",
+            "--",
+            "sh",
+            "-c",
+            "i=0; while [ $i -lt 40000 ]; do echo line-$i; i=$((i+1)); done; exit $0",
+            "%{code}",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let lines: Vec<_> = stderr.lines().collect();
+    assert!(lines.contains(&"line-39999"), "{stderr}");
+    assert!(lines.contains(&"line-39990"), "{stderr}");
+    assert!(!lines.contains(&"line-39989"), "{stderr}");
+}
+
 #[test]
 fn dry_run_ignores_jobs() {
     let (_directory, config) = fixture(TARGETS);

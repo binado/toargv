@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -82,6 +82,7 @@ pub const LOG_ROOT: &str = ".vai";
 
 /// Lines of a failed command's log repeated after a parallel run.
 const TAIL_LINES: usize = 10;
+const TAIL_BYTES: u64 = 64 * 1024;
 
 /// Runs up to `jobs` commands at once, each writing to its own log file.
 ///
@@ -279,17 +280,32 @@ fn report_failures(finished: &[Finished]) {
     }
 }
 
+/// The last `TAIL_LINES` lines of a log, read from at most its last
+/// `TAIL_BYTES` bytes so a large log is never loaded whole.
 fn tail(log: &Path) -> Vec<String> {
-    let Ok(bytes) = fs::read(log) else {
-        return Vec::new();
-    };
+    read_tail(log).unwrap_or_default()
+}
+
+fn read_tail(log: &Path) -> io::Result<Vec<String>> {
+    let mut file = File::open(log)?;
+    let length = file.metadata()?.len();
+    let start = length.saturating_sub(TAIL_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(TAIL_BYTES).read_to_end(&mut bytes)?;
+
     let text = String::from_utf8_lossy(&bytes);
-    let lines: Vec<&str> = text.lines().collect();
-    let start = lines.len().saturating_sub(TAIL_LINES);
-    lines[start..]
+    let mut lines = text.lines();
+    if start > 0 {
+        // The window began inside a line.
+        lines.next();
+    }
+    let lines: Vec<&str> = lines.collect();
+    let first = lines.len().saturating_sub(TAIL_LINES);
+    Ok(lines[first..]
         .iter()
         .map(|line| (*line).to_owned())
-        .collect()
+        .collect())
 }
 
 /// Ctrl-C stops new commands from starting. Running commands share the
