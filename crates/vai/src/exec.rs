@@ -36,8 +36,8 @@ pub fn run_sequential(commands: &[Cmd], options: &ExecOptions) -> Result<Outcome
         if !options.keep_going {
             return failure.map(Outcome::Failed);
         }
-        if let Err(error) = &failure {
-            // The error is returned only if it is the first failure.
+        if let (Err(error), Some(_)) = (&failure, &first_failure) {
+            // A later spawn error is not returned, so report it here.
             let _ = writeln!(io::stderr().lock(), "error: {error}");
         }
         first_failure.get_or_insert(failure);
