@@ -6,14 +6,10 @@
 //! line to print with [`render_shell`] and [`render_command`].
 #![warn(missing_docs)]
 
-/// Command-line parsing and resolved output modes.
-pub mod cli;
 /// The process built from an expanded template.
 pub mod command;
-/// Errors returned by loading, expansion, rendering, and execution.
+/// Errors returned by loading, expansion, and rendering.
 pub mod error;
-/// Running expanded commands.
-pub mod exec;
 /// Placeholder combination.
 pub mod expand;
 /// Configuration loading.

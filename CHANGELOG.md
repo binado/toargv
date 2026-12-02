@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** the `cli` and `exec` modules are no longer part of the library API; they are private to the `vai` binary
 - Replace the command document with a parameter file and an argv template. A `*` placeholder runs one command per match, and `-s loop|matrix` combines varying placeholders ([#26](https://github.com/binado/vai/issues/26))
 - **Breaking:** placeholders are written `%{pattern}`. A pattern is dotted segments with `*`, `?`, `[abc]`, `{a,b}`, `\` escapes, and `**` for any depth. Bare braces are literal text and `{{`/`}}` no longer escape them; `%%{` is a literal `%{`
 - **Breaking:** the `command`, `opts`, `args`, and `style` file format is gone, along with `--exec=PROGRAM` and the extra arguments after the file. Everything after `--` is the template
