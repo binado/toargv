@@ -89,3 +89,44 @@ fn an_error_after_an_earlier_placeholder_or_escape_keeps_its_offset() {
 fn an_empty_word_list_is_an_empty_template() {
     assert!(Template::parse(Vec::<String>::new()).is_ok());
 }
+
+#[test]
+fn key_selectors_reject_patterns_without_exactly_one_wildcard() {
+    for (word, kind) in [
+        ("é%{k:name}", TemplateErrorKind::KeyPatternWithoutWildcard),
+        ("é%{k:a.b}", TemplateErrorKind::KeyPatternWithoutWildcard),
+        ("é%{k:*.?}", TemplateErrorKind::KeyPatternWithManyWildcards),
+        ("é%{k:**.name}", TemplateErrorKind::KeyPatternWithGlobStar),
+        ("é%{k:*.**.name}", TemplateErrorKind::KeyPatternWithGlobStar),
+    ] {
+        assert_eq!(parse_error(&["echo", word]), (1, 6, kind), "{word}");
+    }
+}
+
+#[test]
+fn value_selectors_accept_globstar_and_many_wildcards() {
+    assert!(Template::parse(["%{v:**.target}", "%{v:*.*}"]).is_ok());
+}
+
+#[test]
+fn other_colons_stay_in_the_pattern() {
+    for word in ["%{a:b}", "%{key:*}", "%{kk:x}", "%{K:x}", "%{x.k:y}"] {
+        assert!(Template::parse([word]).is_ok(), "{word}");
+    }
+}
+
+#[test]
+fn pattern_error_offsets_include_selector_prefixes() {
+    assert_eq!(
+        parse_error(&["echo", "é%{v:é[]}"]),
+        pattern(1, 8, PatternErrorKind::EmptyClass)
+    );
+    assert_eq!(
+        parse_error(&["%{k:}"]),
+        pattern(0, 4, PatternErrorKind::EmptyPattern)
+    );
+    assert_eq!(
+        parse_error(&["é%{k:*.**}"]),
+        pattern(0, 8, PatternErrorKind::TrailingGlobStar)
+    );
+}

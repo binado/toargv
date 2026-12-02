@@ -2,6 +2,7 @@
 //!
 //! This module does not decide how several matches combine.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
@@ -23,6 +24,24 @@ pub(crate) enum Capture {
     Index(usize),
     /// The segments a `**` spanned.
     Span(Vec<Capture>),
+}
+
+impl Capture {
+    /// The text a key placeholder renders: the key, the decimal index, or the
+    /// spanned segments joined by `.`.
+    pub(crate) fn label(&self) -> Cow<'_, str> {
+        match self {
+            Capture::Key(key) => Cow::Borrowed(key),
+            Capture::Index(index) => Cow::Owned(index.to_string()),
+            Capture::Span(spanned) => Cow::Owned(
+                spanned
+                    .iter()
+                    .map(|capture| capture.label())
+                    .collect::<Vec<_>>()
+                    .join("."),
+            ),
+        }
+    }
 }
 
 /// Every scalar `pattern` selects in `root`, in file order. Never empty.

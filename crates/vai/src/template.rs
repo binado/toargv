@@ -7,8 +7,8 @@ use crate::pattern::Pattern;
 
 /// A command shape: one group of parts for each template word.
 ///
-/// Equal placeholders in different words share one slot, so they resolve once
-/// and vary together.
+/// Equal patterns share one slot, so their key and value placeholders resolve
+/// once and vary together.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Template {
     words: Vec<Vec<Part>>,
@@ -18,16 +18,47 @@ pub struct Template {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Part {
     Literal(String),
-    /// An index into [`Template::placeholders`].
-    Slot(usize),
+    /// An index into [`Template::placeholders`], and what to render from it.
+    Slot(usize, Selector),
+}
+
+/// What a placeholder renders for the pattern's matches.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Selector {
+    /// The matched scalar.
+    Value,
+    /// The key or index captured by the pattern's only wildcard. It shares the
+    /// slot of the same pattern selected as a value.
+    Key,
+}
+
+/// Why `pattern` cannot name a key, if it cannot.
+fn key_pattern_error(pattern: &Pattern) -> Option<TemplateErrorKind> {
+    let mut wildcards = pattern.wildcards();
+    match (wildcards.next(), wildcards.next()) {
+        (None, _) => Some(TemplateErrorKind::KeyPatternWithoutWildcard),
+        (Some(first), None) if first.is_glob_star() => {
+            Some(TemplateErrorKind::KeyPatternWithGlobStar)
+        }
+        (Some(_), None) => None,
+        (Some(_), Some(_)) => {
+            if pattern.wildcards().any(|segment| segment.is_glob_star()) {
+                Some(TemplateErrorKind::KeyPatternWithGlobStar)
+            } else {
+                Some(TemplateErrorKind::KeyPatternWithManyWildcards)
+            }
+        }
+    }
 }
 
 impl Template {
     /// Parses a command template from words that have already been split.
     ///
-    /// Each word stays one argument. A placeholder is `%{pattern}`; see
-    /// [`Pattern`] for the pattern language. `%%{` is a literal `%{`. Every
-    /// other character outside a placeholder, braces included, is literal.
+    /// Each word stays one argument. `%{pattern}` and `%{v:pattern}` select
+    /// values. `%{k:pattern}` selects the key or index matched by the pattern's
+    /// single non-literal segment, which cannot be `**`. See [`Pattern`] for
+    /// the pattern language. `%%{` is a literal `%{`. Every other character
+    /// outside a placeholder, braces included, is literal.
     ///
     /// # Errors
     ///
@@ -82,15 +113,32 @@ fn parse_word(
                 });
             };
             let body = &word[body_start..body_start + body_len];
-            let pattern = Pattern::parse(body).map_err(|error| TemplateError {
+            let (selector, source) = if let Some(source) = body.strip_prefix("k:") {
+                (Selector::Key, source)
+            } else if let Some(source) = body.strip_prefix("v:") {
+                (Selector::Value, source)
+            } else {
+                (Selector::Value, body)
+            };
+            let pattern_start = body_start + (body.len() - source.len());
+            let pattern = Pattern::parse(source).map_err(|error| TemplateError {
                 argument,
-                offset: body_start + error.offset,
+                offset: pattern_start + error.offset,
                 kind: TemplateErrorKind::Pattern(error.kind),
             })?;
+            if selector == Selector::Key
+                && let Some(kind) = key_pattern_error(&pattern)
+            {
+                return Err(TemplateError {
+                    argument,
+                    offset: pattern_start,
+                    kind,
+                });
+            }
             if !literal.is_empty() {
                 parts.push(Part::Literal(std::mem::take(&mut literal)));
             }
-            parts.push(Part::Slot(intern(placeholders, pattern)));
+            parts.push(Part::Slot(intern(placeholders, pattern), selector));
             index = body_start + body_len + 1;
         } else {
             let c = rest.chars().next().expect("index is inside the word");

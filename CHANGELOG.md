@@ -9,12 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `%{k:pattern}` renders the object key or array index matched by the pattern's one wildcard segment, and `%{v:pattern}` selects the value like a bare `%{pattern}`
 - `--exec` prints each command to standard error, in the same form as `-n`, before running it ([#30](https://github.com/binado/vai/pull/30))
 - `--keep-going` runs every command after a failure and exits with the status of the first one that failed ([#30](https://github.com/binado/vai/pull/30))
 - `--jobs N` (`-j N`) runs up to N commands at once. Each command's output goes to its own log under `<UTC time>/` in the log directory, a progress display shows running and finished commands, and Ctrl-C stops new commands and exits with status 130 ([#31](https://github.com/binado/vai/pull/31))
 
 ### Changed
 
+- **Breaking:** a placeholder that starts with `k:` or `v:` selects by key or value instead of reading a literal key with that prefix; write `%{k\:name}` for the literal key
 - **Breaking:** the `cli` and `exec` modules are no longer part of the library API; they are private to the `vai` binary
 - **Breaking:** `--jobs` no longer writes `.vai/logs/` into the working directory, and no longer creates `.vai/.gitignore`. Logs go to `--log-dir`, else `$VAI_LOG_DIR`, else `vai/logs` under the user's state directory (the local data directory where there is no state directory)
 - Replace the command document with a parameter file and an argv template. A `*` placeholder runs one command per match, and `-s loop|matrix` combines varying placeholders ([#26](https://github.com/binado/vai/issues/26))

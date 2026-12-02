@@ -29,7 +29,7 @@ cargo run -p vai -- params.toml -- echo '%{name}'
 
 One crate, `crates/vai`, with a library and the CLI binary. The library modules are:
 
-- **`pattern`** — the glob language of one placeholder body and `Pattern::parse`.
+- **`pattern`** — the glob language of one pattern and `Pattern::parse`.
   It stays free of `Value`, the filesystem, and clap.
 - **`template`** — finding `%{...}` in words and interning equal patterns into
   slots. It stays free of `Value`, the filesystem, and clap.
@@ -93,7 +93,14 @@ look at the document. Parse errors carry the argument index and byte offset; an
 unclosed placeholder reports the opener, and a bad pattern reports the offset inside
 the body shifted to the word.
 
-A body is segments separated by unescaped `.`. A segment is literal text, `*`, `?`,
+A body is an optional selector followed by a pattern. `Template::parse` strips a
+leading `k:` or `v:` before `Pattern::parse`; `v:` and no prefix select the match's
+value, and `k:` renders the one key or index captured by its pattern. A `k:` pattern
+must have exactly one non-literal segment that is not `**`, checked at parse time
+(`KeyPatternWithoutWildcard`, `KeyPatternWithManyWildcards`, `KeyPatternWithGlobStar`).
+`\:` escapes the prefix. Equal patterns share one slot whatever their selectors.
+
+A pattern is segments separated by unescaped `.`. A segment is literal text, `*`, `?`,
 a `[abc]`/`[a-z]`/`[!a]` class, `{x,y}` alternation of piece sequences, and `\c`
 escapes. A segment that is exactly `**` spans zero or more levels; it is never
 trailing and never adjacent to another `**`. An unescaped `.` inside an alternation
