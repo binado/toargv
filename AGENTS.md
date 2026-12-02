@@ -22,17 +22,20 @@ cargo test -p vai --test cli prints_one_line_per_command
 cargo test -p vai --test expand
 
 # run the CLI without installing
-cargo run -p vai -- params.toml -- echo '{name}'
+cargo run -p vai -- params.toml -- echo '%{name}'
 ```
 
 ## Architecture
 
 One crate, `crates/vai`, with a library and the CLI binary:
 
-- **`template`** — the placeholder grammar and `Template::parse`. It stays free of
-  `Value`, the filesystem, and clap.
-- **`lookup`** — one path against one `Value`. It does not decide how axes combine.
-- **`expand`** — axes, `Strategy`, and `Vec<Cmd>`. It stays free of clap and processes.
+- **`pattern`** — the glob language of one placeholder body and `Pattern::parse`.
+  It stays free of `Value`, the filesystem, and clap.
+- **`template`** — finding `%{...}` in words and interning equal patterns into
+  slots. It stays free of `Value`, the filesystem, and clap.
+- **`lookup`** — one `Pattern` against one `Value`, returning matches with their
+  captures. It does not decide how axes combine.
+- **`expand`** — slots, `Strategy`, and `Vec<Cmd>`. It stays free of clap and processes.
 - **`load`** — TOML or JSON into one ordered `serde_json::Value`.
 - **`command`** — `Cmd` and the conversion to `Command`.
 - **`cli`** — clap and `Mode`. It does not walk paths. Its strategy enum maps onto
@@ -40,8 +43,8 @@ One crate, `crates/vai`, with a library and the CLI binary:
 - **`main`** — load once, parse once, expand once, then print or spawn. It does not
   contain parsing rules.
 
-vai reads one complete document. The file is data: only paths the template names are
-read. Merging and overrides are out of scope. It works with any generator through
+vai reads one complete document. The file is data: the template selects values from
+it and nothing is executed or interpreted. Merging and overrides are out of scope. It works with any generator through
 standard input and `--format`; do not add behavior specific to one tool.
 
 ### The pipeline
@@ -53,14 +56,15 @@ Value + Template + Strategy ─▶ Vec<Cmd> expand
 Cmd ──▶ Command                         TryFrom
 ```
 
-`load_config` runs before the template is parsed. Each conversion has its own error:
+`load_config` runs before the template is parsed. Loading can also fail with `Read`,
+`UnsupportedConfigFormat`, and `MissingFormat`. Each conversion has its own error:
 
 | Stage | Conversion | Error |
 |---|---|---|
 | Syntax | text → `Value` (`load_config`) | `ParseConfig` |
-| Template | words → `Template` (`Template::parse`) | `TemplateError` |
-| Lookup | one path against one `Value` | `LookupError` |
-| Combine | axes and `Strategy` → `Vec<Cmd>` (`expand`) | `ExpandError` |
+| Template | words → `Template` (`Template::parse`; a body goes through `Pattern::parse`) | `TemplateError` |
+| Lookup | one `Pattern` against one `Value` | `LookupError` |
+| Combine | slots and `Strategy` → `Vec<Cmd>` (`expand`) | `ExpandError` |
 | Process | `Cmd` → `Command` (`TryFrom`) | `MissingCommand` |
 
 Everything downstream of loading operates on `serde_json::Value`, including TOML
@@ -75,34 +79,52 @@ on `serde_json` and `toml`. Tests use non-alphabetical keys to catch its loss.
 ### The command model
 
 A template word is one argument on every command. Expansion changes how many
-commands exist, never how many arguments a command has. `{{` and `}}` are literal
-braces. A `{...}` body is a dotted path of non-empty segments. `*` is its own
-segment, and a placeholder has at most one. Parsing does not look at the document.
-Parse errors carry the argument index and byte offset.
+commands exist, never how many arguments a command has. A placeholder opens at `%{`
+and closes at the matching `}`: the scan counts braces so alternation nests, skips
+`\x`, and skips `[...]` classes. `%%{` is a literal `%{`. A lone `{`, `}` or `%`
+outside a placeholder is literal, and backslash is not special there. Parsing does not
+look at the document. Parse errors carry the argument index and byte offset; an
+unclosed placeholder reports the opener, and a bad pattern reports the offset inside
+the body shifted to the word.
 
-A path with no `*` is a scalar repeated on every command. A `*` over an object
-yields one match per key, in file order; a `*` over an array yields one match per
-index. The text that lands in the argument is the terminal scalar. The terminal
-value is a string, number, or bool. An empty collection, a missing key, null, or a
-non-scalar terminal is an error. A single match is a constant, not a varying axis.
-The same path used twice is one axis. Two different paths are two axes even when
-their keys coincide.
+A body is segments separated by unescaped `.`. A segment is literal text, `*`, `?`,
+a `[abc]`/`[a-z]`/`[!a]` class, `{x,y}` alternation of piece sequences, and `\c`
+escapes. A segment that is exactly `**` spans zero or more levels; it is never
+trailing and never adjacent to another `**`. An unescaped `.` inside an alternation
+is a parse error, so alternatives stay within one segment.
+
+Only a segment that is exactly `*` or `**` applies to an array, and it matches
+elements by index. Every other segment, including a numeric literal, applies only to
+objects. A literal-only segment is a direct `get`; other segments walk children in
+file order. A match must end on a string, number, or bool; null or a container is an
+error. Before the first `**` a missing key, a wrong container, or an empty collection
+is an immediate error. After it these are non-matches, and a pattern that matched
+nothing reports the deepest failure as `NoMatch`. Matches are deduplicated by node, so
+overlapping `**` placements never repeat a value.
+
+Each match carries captures, one per non-literal segment: the key or index it
+matched, or for `**` the list of segments it spanned. A single match is a constant,
+not a varying axis. Equal patterns are interned into one slot, so the same pattern
+used twice is one axis; two different patterns are two axes even when their keys
+coincide.
 
 Zero or one varying axis needs no strategy: one axis produces one command per
 match, and loop and matrix agree. Passing a strategy in that case does not change
-the result. Two or more varying axes require `Strategy`. `Loop` pairs objects by
-key (same key set, row order from the first axis) or arrays by index (equal
-length). Mixing an object axis with an array axis is an error. `Matrix` crosses
-the value lists in template order, last axis varying fastest, and ignores keys.
-The product of the axis lengths is checked and is an error when it does not fit
-in `usize`.
+the result. Two or more varying axes require `Strategy`. `Loop` pairs axes whose
+capture lists are equal, with row order from the first axis; any difference,
+including an object axis against an array axis, is one `LoopMismatch`. `Matrix`
+crosses the value lists in template order, last axis varying fastest, and ignores
+captures. The product of the axis lengths is checked, and reserving the rows can
+fail; both are `MatrixTooLarge`.
 
-`Cmd` splits each argv into a program and its arguments, so a star in the first
+`Cmd` splits each argv into a program and its arguments, so a wildcard in the first
 word changes the program per command. An empty template is one command with no
 program: print emits one blank line, `--check` succeeds, and `--exec` and `-n` fail.
 
-Lookup errors carry the configuration path (`builds.gnu.target`, `builds[0].target`).
-Keep model fields private and matches exhaustive.
+Lookup errors carry the pattern and a `Location` (`builds.gnu.target`,
+`builds[0].target`) that formats lazily; the document root is an empty location.
+Keep the fields of `Template`, `Pattern`, and `Cmd` private, and keep matches inside
+the crate exhaustive. Public error types are `#[non_exhaustive]`.
 
 ### The CLI surface
 

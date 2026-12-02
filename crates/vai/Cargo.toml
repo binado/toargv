@@ -1,6 +1,6 @@
 [package]
 name = "vai"
-description = "Turn TOML and JSON files into command lines"
+description = "Expand glob placeholders over TOML and JSON files into command lines"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

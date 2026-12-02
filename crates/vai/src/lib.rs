@@ -19,7 +19,7 @@ pub mod load;
 mod lookup;
 /// The glob language inside a placeholder.
 pub mod pattern;
-/// Placeholder grammar.
+/// Finding placeholders in template words.
 pub mod template;
 
 use std::borrow::Cow;
