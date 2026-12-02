@@ -327,6 +327,34 @@ fn keep_going_runs_every_command_and_exits_with_the_first_failure() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn keep_going_continues_after_a_command_that_cannot_be_spawned() {
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join("ran");
+    let config = directory.path().join("params.toml");
+    fs::write(
+        &config,
+        format!(
+            "program = [\"/nonexistent/vai-test-program\", \"touch\"]\narg = \"{}\"\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+
+    let output = vai(&[
+        config.to_str().unwrap(),
+        "--exec",
+        "--keep-going",
+        "--",
+        "%{program.*}",
+        "%{arg}",
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(marker.exists());
+}
+
 #[test]
 fn exec_echoes_each_command_to_stderr_before_running_it() {
     let (_directory, config) = fixture(TARGETS);

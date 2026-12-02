@@ -79,7 +79,7 @@ echo 'Hello,' Brazil
 - `matrix` crosses the value lists in template order; the last placeholder varies fastest. It ignores keys.
 - The first template word is the program. The first `--` ends vai's options; a later `--` is an ordinary template word.
 - Programs are spawned directly, without a shell, in template order. Printed output is shell-quoted, one line per command. `-n` prints the commands `--exec` would run.
-- `--exec` prints each command to standard error, in the same form as `-n`, before running it. It stops at the first nonzero status and exits with it. `--keep-going` runs every command and then exits with the status of the first one that failed.
+- `--exec` prints each command to standard error, in the same form as `-n`, before running it. It stops at the first nonzero status and exits with it. `--keep-going` runs every command, including after one that cannot be spawned, and then exits with the status of the first one that failed (1 for a spawn failure).
 - `-` reads standard input. `--format` is required for standard input and for paths without a `.toml` or `.json` extension.
 
 ## Caveats

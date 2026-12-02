@@ -23,23 +23,30 @@ pub enum Outcome {
 pub fn run_sequential(commands: &[Cmd], options: &ExecOptions) -> Result<Outcome, Error> {
     let prepared = prepare(commands)?;
     let echo = Style::new().bold().for_stderr();
-    let mut first_failure = None;
+    let mut first_failure: Option<Result<ExitStatus, Error>> = None;
 
     for (mut command, line) in prepared {
         // Ignore a closed stderr: the echo is informational.
         let _ = writeln!(io::stderr().lock(), "{}", echo.apply_to(&line));
-        let status = command
-            .status()
-            .map_err(|source| spawn_error(&command, source))?;
-        if !status.success() {
-            if !options.keep_going {
-                return Ok(Outcome::Failed(status));
-            }
-            first_failure.get_or_insert(status);
+        let failure = match command.status() {
+            Ok(status) if status.success() => continue,
+            Ok(status) => Ok(status),
+            Err(source) => Err(spawn_error(&command, source)),
+        };
+        if !options.keep_going {
+            return failure.map(Outcome::Failed);
         }
+        if let Err(error) = &failure {
+            // The error is returned only if it is the first failure.
+            let _ = writeln!(io::stderr().lock(), "error: {error}");
+        }
+        first_failure.get_or_insert(failure);
     }
 
-    Ok(first_failure.map_or(Outcome::Success, Outcome::Failed))
+    match first_failure {
+        None => Ok(Outcome::Success),
+        Some(failure) => failure.map(Outcome::Failed),
+    }
 }
 
 fn prepare(commands: &[Cmd]) -> Result<Vec<(Command, String)>, Error> {
