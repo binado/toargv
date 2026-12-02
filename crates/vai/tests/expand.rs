@@ -280,6 +280,30 @@ fn matrix_crosses_in_template_order_with_the_last_axis_fastest() {
 }
 
 #[test]
+fn matrix_rejects_a_product_that_does_not_fit() {
+    let width = usize::BITS as usize;
+    let mut object = serde_json::Map::new();
+    let mut words = Vec::with_capacity(width);
+    let mut paths = Vec::with_capacity(width);
+    for index in 0..width {
+        let key = format!("k{index}");
+        paths.push(format!("{key}.*"));
+        words.push(format!("{{{key}.*}}"));
+        object.insert(key, json!(["x", "y"]));
+    }
+    let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
+
+    assert_eq!(
+        expand_error(
+            serde_json::Value::Object(object),
+            &word_refs,
+            Some(Strategy::Matrix)
+        ),
+        ExpandError::MatrixTooLarge { paths }
+    );
+}
+
+#[test]
 fn matrix_ignores_keys_and_can_mix_objects_with_arrays() {
     assert_eq!(
         argv(

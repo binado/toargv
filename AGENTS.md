@@ -94,6 +94,8 @@ the result. Two or more varying axes require `Strategy`. `Loop` pairs objects by
 key (same key set, row order from the first axis) or arrays by index (equal
 length). Mixing an object axis with an array axis is an error. `Matrix` crosses
 the value lists in template order, last axis varying fastest, and ignores keys.
+The product of the axis lengths is checked and is an error when it does not fit
+in `usize`.
 
 `Cmd` splits each argv into a program and its arguments, so a star in the first
 word changes the program per command. An empty template is one command with no

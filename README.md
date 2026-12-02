@@ -54,6 +54,7 @@ Run `vai --help` for the options. Quote placeholders when the invoking shell wou
 - Numbers are parsed and then printed, so `version = 1.10` becomes `1.1`. Quote values whose spelling matters.
 - Placeholders split on `.`. A key that contains `.`, and a key whose text is `*`, cannot be named. Array elements are addressed only by `*`.
 - An empty object or array at a `*`, a missing key, null, or a non-scalar terminal is an error.
+- `matrix` fails when the number of commands does not fit in a `usize`, instead of wrapping or yielding none.
 - Quoting is the caller's job. The invoking shell pathname-expands an unquoted `{target.*}` before `vai` sees it.
 - Printed output contains every selected value. Keep secrets out of it.
 

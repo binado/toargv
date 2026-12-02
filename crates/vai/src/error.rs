@@ -143,6 +143,13 @@ pub enum ExpandError {
         other: String,
     },
 
+    /// The cartesian product of the axes does not fit in `usize`.
+    #[error("`matrix` of {} is too large to expand", path_list(paths))]
+    MatrixTooLarge {
+        /// Placeholder paths, in template order.
+        paths: Vec<String>,
+    },
+
     /// `loop` array axes do not have the same length.
     #[error("`loop` cannot pair `{first}` and `{other}`: lengths {first_len} and {other_len}")]
     LoopLength {
@@ -158,10 +165,16 @@ pub enum ExpandError {
 }
 
 fn strategy_required(paths: &[String]) -> String {
-    let paths = paths
+    format!(
+        "two or more varying placeholders require `-s loop` or `-s matrix`: {}",
+        path_list(paths)
+    )
+}
+
+fn path_list(paths: &[String]) -> String {
+    paths
         .iter()
         .map(|path| format!("`{path}`"))
         .collect::<Vec<_>>()
-        .join(", ");
-    format!("two or more varying placeholders require `-s loop` or `-s matrix`: {paths}")
+        .join(", ")
 }

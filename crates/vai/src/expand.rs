@@ -160,7 +160,7 @@ fn combine(axes: &[Axis], strategy: Option<Strategy>) -> Result<Vec<HashMap<Path
     };
     match strategy {
         Strategy::Loop => loop_axes(axes).map_err(Error::from),
-        Strategy::Matrix => Ok(matrix_axes(axes)),
+        Strategy::Matrix => matrix_axes(axes).map_err(Error::from),
     }
 }
 
@@ -253,9 +253,16 @@ fn loop_arrays(axes: &[Axis], len: usize) -> Result<Vec<HashMap<Path, String>>, 
         .collect())
 }
 
-fn matrix_axes(axes: &[Axis]) -> Vec<HashMap<Path, String>> {
-    let total = axes.iter().map(Axis::len).product();
-    (0..total)
+fn matrix_axes(axes: &[Axis]) -> Result<Vec<HashMap<Path, String>>, ExpandError> {
+    let mut total = 1usize;
+    for axis in axes {
+        total = total
+            .checked_mul(axis.len())
+            .ok_or_else(|| ExpandError::MatrixTooLarge {
+                paths: axes.iter().map(|axis| axis.display.clone()).collect(),
+            })?;
+    }
+    Ok((0..total)
         .map(|mut n| {
             let mut row = HashMap::new();
             for axis in axes.iter().rev() {
@@ -266,7 +273,7 @@ fn matrix_axes(axes: &[Axis]) -> Vec<HashMap<Path, String>> {
             }
             row
         })
-        .collect()
+        .collect())
 }
 
 fn render_command(
