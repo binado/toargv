@@ -200,6 +200,9 @@ fn conflicting_modes_are_usage_errors() {
         &["--exec=true"],
         &["-n"],
         &["-s", "diagonal"],
+        &["--keep-going"],
+        &["--check", "--keep-going"],
+        &["--check", "--exec", "--keep-going"],
     ] {
         let mut arguments = vec![config.as_str()];
         arguments.extend(flags);
@@ -286,6 +289,104 @@ fn exec_stops_at_the_first_nonzero_status() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(first.exists());
     assert!(!second.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn keep_going_runs_every_command_and_exits_with_the_first_failure() {
+    let directory = tempfile::tempdir().unwrap();
+    let markers: Vec<_> = ["a", "b", "c"]
+        .iter()
+        .map(|name| directory.path().join(name))
+        .collect();
+    let config = directory.path().join("params.toml");
+    fs::write(
+        &config,
+        format!(
+            "script = [\n  \"touch {}; exit 0\",\n  \"touch {}; exit 3\",\n  \"touch {}; exit 5\",\n]\n",
+            markers[0].display(),
+            markers[1].display(),
+            markers[2].display()
+        ),
+    )
+    .unwrap();
+
+    let output = vai(&[
+        config.to_str().unwrap(),
+        "--exec",
+        "--keep-going",
+        "--",
+        "sh",
+        "-c",
+        "%{script.*}",
+    ]);
+
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    for marker in &markers {
+        assert!(marker.exists(), "{}", marker.display());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn keep_going_continues_after_a_command_that_cannot_be_spawned() {
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join("ran");
+    let config = directory.path().join("params.toml");
+    fs::write(
+        &config,
+        format!(
+            "program = [\"/nonexistent/vai-test-program\", \"touch\"]\narg = \"{}\"\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+
+    let output = vai(&[
+        config.to_str().unwrap(),
+        "--exec",
+        "--keep-going",
+        "--",
+        "%{program.*}",
+        "%{arg}",
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(marker.exists());
+}
+
+#[test]
+fn exec_echoes_each_command_to_stderr_before_running_it() {
+    let (_directory, config) = fixture(TARGETS);
+
+    let output = vai(&[&config, "--exec", "--", "echo", "%{target.*}"]);
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "wasm32\nx86_64\n"
+    );
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "echo wasm32\necho x86_64\n"
+    );
+}
+
+#[test]
+fn the_echo_matches_dry_run() {
+    let (_directory, config) = fixture("text = [\"a b\", \"$HOME\", \"it's\"]\n");
+    let words = ["--", "echo", "%{text.*}"];
+
+    let mut exec = vec![config.as_str(), "--exec"];
+    exec.extend(words);
+    let mut dry_run = vec![config.as_str(), "--exec", "-n"];
+    dry_run.extend(words);
+
+    let exec = vai(&exec);
+    let dry_run = vai(&dry_run);
+    assert!(exec.status.success(), "{exec:?}");
+    assert!(dry_run.status.success(), "{dry_run:?}");
+    assert_eq!(exec.stderr, dry_run.stdout);
 }
 
 #[test]

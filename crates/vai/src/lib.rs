@@ -12,6 +12,8 @@ pub mod cli;
 pub mod command;
 /// Errors returned by loading, expansion, rendering, and execution.
 pub mod error;
+/// Running expanded commands.
+pub mod exec;
 /// Placeholder combination.
 pub mod expand;
 /// Configuration loading.
