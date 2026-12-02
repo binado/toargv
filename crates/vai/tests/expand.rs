@@ -717,3 +717,12 @@ fn a_placeholder_ends_at_its_balanced_brace() {
         lines(&[&["1d}"]])
     );
 }
+
+#[test]
+fn a_globstar_keeps_file_order_when_a_nested_match_comes_first() {
+    let value = json!({"a": {"name": "first"}, "name": "second"});
+    assert_eq!(
+        commands(value, &["%{**.name}"]),
+        lines(&[&["first"], &["second"]])
+    );
+}

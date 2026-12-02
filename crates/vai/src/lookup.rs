@@ -2,7 +2,7 @@
 //!
 //! This module does not decide how several matches combine.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -37,6 +37,7 @@ pub(crate) fn find(root: &Value, pattern: &Pattern) -> Result<Vec<Match>, Lookup
         captures: Vec::new(),
         matches: Vec::new(),
         seen: HashSet::new(),
+        nodes: Vec::new(),
         deepest: None,
     };
     walk.step(root, pattern.segments(), true)?;
@@ -44,7 +45,30 @@ pub(crate) fn find(root: &Value, pattern: &Pattern) -> Result<Vec<Match>, Lookup
         let location = walk.deepest.take().unwrap_or_default();
         return Err(walk.error_at(location, LookupErrorKind::NoMatch));
     }
+    if pattern.segments().iter().any(Segment::is_glob_star) {
+        return Ok(in_document_order(root, walk.matches, &walk.nodes));
+    }
     Ok(walk.matches)
+}
+
+/// A `**` tries the rest of the pattern at a node before its descendants, which
+/// can emit a shallow match ahead of a nested one that precedes it in the file.
+/// Sorting by pre-order position restores file order.
+fn in_document_order(root: &Value, matches: Vec<Match>, nodes: &[*const Value]) -> Vec<Match> {
+    fn number(node: &Value, ranks: &mut HashMap<*const Value, usize>) {
+        ranks.insert(std::ptr::from_ref(node), ranks.len());
+        match node {
+            Value::Object(map) => map.values().for_each(|child| number(child, ranks)),
+            Value::Array(items) => items.iter().for_each(|child| number(child, ranks)),
+            _ => {}
+        }
+    }
+    let mut ranks = HashMap::new();
+    number(root, &mut ranks);
+    let mut ranked: Vec<(usize, Match)> =
+        nodes.iter().map(|node| ranks[node]).zip(matches).collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, found)| found).collect()
 }
 
 struct Walk<'a> {
@@ -54,6 +78,8 @@ struct Walk<'a> {
     matches: Vec<Match>,
     /// Terminal nodes already emitted, so overlapping `**` cannot repeat one.
     seen: HashSet<*const Value>,
+    /// The node of each entry in `matches`.
+    nodes: Vec<*const Value>,
     /// The deepest place a lenient mismatch happened, for `NoMatch`.
     deepest: Option<Vec<Step>>,
 }
@@ -186,6 +212,7 @@ impl Walk<'_> {
             }
         };
         if self.seen.insert(std::ptr::from_ref(node)) {
+            self.nodes.push(std::ptr::from_ref(node));
             self.matches.push(Match {
                 captures: self.captures.clone(),
                 value,
