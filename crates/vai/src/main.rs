@@ -1,11 +1,14 @@
+mod cli;
+mod exec;
+
 use std::process::{self, Command, ExitStatus};
 
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 
 use clap::Parser;
-use vai::cli::{Cli, Mode};
-use vai::exec::{self, Outcome};
+use cli::{Cli, Mode};
+use exec::Outcome;
 use vai::{Template, expand, load_config, render_command, render_shell};
 
 /// The shell convention for termination by SIGINT.

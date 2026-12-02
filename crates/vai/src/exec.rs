@@ -12,7 +12,7 @@ use console::Style;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 
 use crate::cli::ExecOptions;
-use crate::{Cmd, Error, render_command};
+use vai::{Cmd, Error, render_command};
 
 /// How a run of commands ended.
 #[derive(Debug)]

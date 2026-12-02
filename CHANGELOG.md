@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** the `cli` and `exec` modules are no longer part of the library API; they are private to the `vai` binary
 - **Breaking:** `--jobs` no longer writes `.vai/logs/` into the working directory, and no longer creates `.vai/.gitignore`. Logs go to `--log-dir`, else `$VAI_LOG_DIR`, else `vai/logs` under the user's state directory (the local data directory where there is no state directory)
 - Replace the command document with a parameter file and an argv template. A `*` placeholder runs one command per match, and `-s loop|matrix` combines varying placeholders ([#26](https://github.com/binado/vai/issues/26))
 - **Breaking:** placeholders are written `%{pattern}`. A pattern is dotted segments with `*`, `?`, `[abc]`, `{a,b}`, `\` escapes, and `**` for any depth. Bare braces are literal text and `{{`/`}}` no longer escape them; `%%{` is a literal `%{`

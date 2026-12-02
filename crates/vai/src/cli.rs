@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
 
-use crate::load::Format;
+use vai::Format;
 
 /// Parsed `vai` command-line arguments.
 #[derive(Debug, Parser)]
@@ -73,7 +73,7 @@ pub enum Strategy {
     Matrix,
 }
 
-impl From<Strategy> for crate::expand::Strategy {
+impl From<Strategy> for vai::Strategy {
     fn from(strategy: Strategy) -> Self {
         match strategy {
             Strategy::Loop => Self::Loop,
