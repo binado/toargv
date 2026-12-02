@@ -117,9 +117,10 @@ overlapping `**` placements never repeat a value.
 
 Each match carries captures, one per non-literal segment: the key or index it
 matched, or for `**` the list of segments it spanned. A single match is a constant,
-not a varying axis. Equal patterns are interned into one slot; equality is over parsed segments, not source text (`a` and `\a` are equal, `{x,y}` and `{y,x}` are not). So the same pattern
-used twice is one axis; two different patterns are two axes even when their keys
-coincide.
+not a varying axis. Equal patterns are interned into one slot. Equality is over
+parsed segments, not source text: `a` and `\a` are equal, `{x,y}` and `{y,x}` are
+not. So the same pattern used twice is one axis; two different patterns are two
+axes even when their keys coincide.
 
 Zero or one varying axis needs no strategy: one axis produces one command per
 match, and loop and matrix agree. Passing a strategy in that case does not change

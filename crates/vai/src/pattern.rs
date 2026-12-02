@@ -169,13 +169,9 @@ impl fmt::Display for Pattern {
 
 impl Segment {
     /// The one place that picks a segment's variant from its parsed pieces.
-    fn from_pieces(mut pieces: Vec<Piece>) -> Self {
+    fn from_pieces(pieces: Vec<Piece>) -> Self {
         match pieces.as_slice() {
-            [Piece::Lit(_)] => match pieces.pop() {
-                Some(Piece::Lit(text)) => Segment::Literal(text),
-                Some(other) => Segment::Glob(vec![other]),
-                None => Segment::Glob(pieces),
-            },
+            [Piece::Lit(text)] => Segment::Literal(text.clone()),
             [Piece::Any] => Segment::Star,
             [Piece::Any, Piece::Any] => Segment::GlobStar,
             _ => Segment::Glob(pieces),
