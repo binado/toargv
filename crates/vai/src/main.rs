@@ -53,7 +53,13 @@ fn run(cli: Cli) -> Result<Outcome, vai::Error> {
             Ok(Outcome::Success)
         }
         Mode::Exec(options) => match options.jobs {
-            Some(jobs) => exec::run_parallel(&commands, jobs, options.keep_going),
+            Some(jobs) => {
+                let log_dir = match options.log_dir {
+                    Some(dir) => dir,
+                    None => exec::default_log_dir()?,
+                };
+                exec::run_parallel(&commands, jobs, options.keep_going, &log_dir)
+            }
             None => exec::run_sequential(&commands, &options),
         },
     }
