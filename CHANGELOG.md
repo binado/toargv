@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `--exec` prints each command to standard error, in the same form as `-n`, before running it ([#30](https://github.com/binado/vai/pull/30))
+- `--keep-going` runs every command after a failure and exits with the status of the first one that failed ([#30](https://github.com/binado/vai/pull/30))
+- `--jobs N` (`-j N`) runs up to N commands at once. Each command's output goes to its own log under `.vai/logs/<UTC time>/`, a progress display shows running and finished commands, and Ctrl-C stops new commands and exits with status 130 ([#31](https://github.com/binado/vai/pull/31))
+
 ### Changed
 
 - Replace the command document with a parameter file and an argv template. A `*` placeholder runs one command per match, and `-s loop|matrix` combines varying placeholders ([#26](https://github.com/binado/vai/issues/26))
@@ -64,5 +70,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   execute commands directly.
 - Publish the pure grammar model, codec, and emitter as `toargv-grammar`.
 
-[Unreleased]: https://github.com/binado/vai/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/binado/vai/compare/v0.2.0...HEAD
 [0.1.0]: https://github.com/binado/vai/releases/tag/v0.1.0
