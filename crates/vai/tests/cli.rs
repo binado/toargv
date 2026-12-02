@@ -545,11 +545,15 @@ fn json_arguments_pass_through_without_escaping() {
 }
 
 fn vai_in(directory: &Path, arguments: &[&str]) -> Output {
-    command(arguments).current_dir(directory).output().unwrap()
+    command(arguments)
+        .current_dir(directory)
+        .env("VAI_LOG_DIR", directory.join("logs"))
+        .output()
+        .unwrap()
 }
 
 fn run_dirs(directory: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<_> = fs::read_dir(directory.join(".vai/logs"))
+    let mut dirs: Vec<_> = fs::read_dir(directory.join("logs"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .collect();
@@ -602,29 +606,94 @@ fn jobs_runs_every_command_and_writes_one_log_each() {
     }
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains(&format!("logs: .vai/logs/{name}/")),
+        stderr.contains(&format!(
+            "logs: {}/{name}/",
+            directory.path().join("logs").display()
+        )),
         "{stderr}"
     );
 }
 
 #[cfg(unix)]
 #[test]
-fn jobs_writes_a_gitignore_in_the_vai_dir() {
+fn jobs_log_dir_flag_beats_the_environment_variable() {
     let (directory, config) = fixture("");
+    let flag = directory.path().join("from-flag");
+    let env = directory.path().join("from-env");
 
-    for _ in 0..2 {
-        let output = vai_in(
-            directory.path(),
-            &[&config, "--exec", "-j", "1", "--", "true"],
-        );
-        assert!(output.status.success(), "{output:?}");
-    }
+    let output = command(&[
+        &config,
+        "--exec",
+        "-j",
+        "1",
+        "--log-dir",
+        flag.to_str().unwrap(),
+        "--",
+        "true",
+    ])
+    .env("VAI_LOG_DIR", &env)
+    .output()
+    .unwrap();
 
-    assert_eq!(
-        fs::read_to_string(directory.path().join(".vai/.gitignore")).unwrap(),
-        "*\n"
-    );
-    assert_eq!(run_dirs(directory.path()).len(), 2);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_dir(&flag).unwrap().count(), 1);
+    assert!(!env.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_log_dir_environment_variable_sets_the_location() {
+    let (directory, config) = fixture("");
+    let env = directory.path().join("from-env");
+
+    let output = command(&[&config, "--exec", "-j", "1", "--", "true"])
+        .env("VAI_LOG_DIR", &env)
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_dir(&env).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_without_a_log_dir_uses_the_user_directory_not_the_working_one() {
+    let (directory, config) = fixture("");
+    let state = directory.path().join("state");
+
+    let output = command(&[&config, "--exec", "-j", "1", "--", "true"])
+        .env_remove("VAI_LOG_DIR")
+        .env("XDG_STATE_HOME", &state)
+        .env("XDG_DATA_HOME", directory.path().join("data"))
+        .env("HOME", directory.path())
+        .current_dir(directory.path())
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    // Linux uses the state directory; macOS has none and uses Application Support.
+    let found = [
+        state.join("vai/logs"),
+        directory
+            .path()
+            .join("Library/Application Support/vai/logs"),
+    ]
+    .into_iter()
+    .any(|logs| logs.is_dir() && fs::read_dir(logs).unwrap().count() == 1);
+    assert!(found, "{output:?}");
+    assert!(!directory.path().join(".vai").exists());
+}
+
+#[test]
+fn log_dir_is_ignored_without_jobs() {
+    let (_directory, config) = fixture("");
+
+    let output = command(&[&config, "--", "echo", "hi"])
+        .env("VAI_LOG_DIR", "/nonexistent/vai")
+        .output()
+        .unwrap();
+
+    assert_stdout(output, "echo hi\n");
 }
 
 #[cfg(unix)]

@@ -137,7 +137,7 @@ the crate exhaustive. Public error types are `#[non_exhaustive]`.
 One flat command, no subcommands (`cli.rs`):
 
 ```text
-vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going] [-j N]] [-s loop|matrix] [-- TEMPLATE...]
+vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going] [-j N [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 `last = true` is the clap boundary. The first `--` ends vai's options. A later `--`
@@ -166,9 +166,12 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
   `128 + signal`.
 - **Parallel mode (`--jobs`) captures output to files.** `exec::run_parallel` runs
   workers in `std::thread::scope`, each child with stdin closed and stdout/stderr on
-  one log file under `.vai/logs/<UTC stamp>/`, so there are no pipes to drain. The
-  live view is an indicatif `MultiProgress` on stderr; when it is hidden (no
-  terminal) a plain line is printed per finished command. A `ctrlc` handler, only
+  one log file under `<log dir>/<UTC stamp>/`, so there are no pipes to drain. The
+  log directory is `--log-dir`, else `VAI_LOG_DIR` (both clap), else
+  `exec::default_log_dir` (`dirs::state_dir`, then `dirs::data_local_dir`;
+  `Error::NoLogDir` when neither exists). `main` resolves it and passes it to
+  `run_parallel`. The live view is an indicatif `MultiProgress` on stderr; when it
+  is hidden (no terminal) a plain line is printed per finished command. A `ctrlc` handler, only
   installed in this mode, stops new commands and yields `Outcome::Interrupted`
   (exit 130). Execution still never goes through a shell.
 - **Printing is deliberately shell syntax.** `render_shell` quotes each argument with
