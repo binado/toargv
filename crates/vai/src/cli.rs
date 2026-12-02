@@ -11,7 +11,7 @@ use crate::load::Format;
     version,
     about = "Turn a TOML or JSON file into commands",
     override_usage = "vai <CONFIG> [--format <FORMAT>] \
-        [--check | --exec [-n]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
+        [--check | --exec [-n] [--keep-going]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
 )]
 pub struct Cli {
     /// TOML or JSON parameter file, or `-` for standard input.
@@ -36,6 +36,10 @@ pub struct Cli {
     /// Print the --exec commands instead of running them.
     #[arg(short = 'n', long, requires = "exec")]
     pub dry_run: bool,
+
+    /// Run every command even after one fails, then exit with the first failure's status.
+    #[arg(long, requires = "exec", conflicts_with = "check")]
+    pub keep_going: bool,
 
     /// Command template. The first `--` ends vai's options.
     #[arg(last = true, value_name = "TEMPLATE")]
@@ -70,7 +74,14 @@ pub enum Mode {
     /// Render what [`Mode::Exec`] would execute as shell syntax.
     DryRun,
     /// Execute each command.
-    Exec,
+    Exec(ExecOptions),
+}
+
+/// How [`Mode::Exec`] runs the commands.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExecOptions {
+    /// Run every command even after one fails.
+    pub keep_going: bool,
 }
 
 impl Cli {
@@ -81,7 +92,9 @@ impl Cli {
         } else if self.dry_run {
             Mode::DryRun
         } else if self.exec {
-            Mode::Exec
+            Mode::Exec(ExecOptions {
+                keep_going: self.keep_going,
+            })
         } else {
             Mode::Print
         }

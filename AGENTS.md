@@ -38,6 +38,8 @@ One crate, `crates/vai`, with a library and the CLI binary:
 - **`expand`** — slots, `Strategy`, and `Vec<Cmd>`. It stays free of clap and processes.
 - **`load`** — TOML or JSON into one ordered `serde_json::Value`.
 - **`command`** — `Cmd` and the conversion to `Command`.
+- **`exec`** — running a `Vec<Cmd>`: echo, spawn, wait, and `Outcome`. It stays
+  free of clap parsing; it receives the resolved `ExecOptions`.
 - **`cli`** — clap and `Mode`. It does not walk paths. Its strategy enum maps onto
   `expand::Strategy`.
 - **`main`** — load once, parse once, expand once, then print or spawn. It does not
@@ -131,7 +133,7 @@ the crate exhaustive. Public error types are `#[non_exhaustive]`.
 One flat command, no subcommands (`cli.rs`):
 
 ```text
-vai <CONFIG> [--format toml|json] [--check | --exec [-n]] [-s loop|matrix] [-- TEMPLATE...]
+vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 `last = true` is the clap boundary. The first `--` ends vai's options. A later `--`
@@ -143,7 +145,9 @@ All modes load once and expand once, then use `Cli::mode`:
 
 - default prints one shell-quoted line per command;
 - `--check` expands and discards the result;
-- `--exec` spawns in order and stops at the first nonzero status;
+- `--exec` echoes each command to stderr, then spawns it, in order, and stops at the
+  first nonzero status; with `--keep-going` it runs every command and exits with the
+  first failure's status;
 - `-n` prints what `--exec` would spawn, and fails when a command has no program.
 
 Do not re-read raw CLI booleans in `main.rs`; resolve combinations in `Cli::mode`.
@@ -162,7 +166,9 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
   containing NUL.
 
 `--exec` runs the `Command` that `-n` prints (`render_command`), so the two cannot
-drift apart. Default printing renders `Cmd::argv`, including a blank line when the
+drift apart. The `--exec` echo is that same rendered line, written to stderr in bold
+(`console` disables styling when stderr is not a terminal or `NO_COLOR` is set).
+`exec` builds and renders every command before spawning the first. Default printing renders `Cmd::argv`, including a blank line when the
 template is empty. Render every line before writing any, so a later unquotable
 argument leaves stdout empty.
 

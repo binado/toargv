@@ -5,14 +5,15 @@ use std::os::unix::process::ExitStatusExt;
 
 use clap::Parser;
 use vai::cli::{Cli, Mode};
+use vai::exec::{self, Outcome};
 use vai::{Template, expand, load_config, render_command, render_shell};
 
 fn main() {
     let cli = Cli::parse();
 
     match run(cli) {
-        Ok(Some(status)) => process::exit(exit_code(status)),
-        Ok(None) => {}
+        Ok(Outcome::Success) => {}
+        Ok(Outcome::Failed(status)) => process::exit(exit_code(status)),
         Err(error) => {
             eprintln!("error: {error}");
             process::exit(1);
@@ -20,13 +21,13 @@ fn main() {
     }
 }
 
-fn run(cli: Cli) -> Result<Option<ExitStatus>, vai::Error> {
+fn run(cli: Cli) -> Result<Outcome, vai::Error> {
     let value = load_config(&cli.config, cli.format)?;
     let template = Template::parse(&cli.template)?;
     let commands = expand(&value, &template, cli.strategy.map(Into::into))?;
 
     match cli.mode() {
-        Mode::Check => Ok(None),
+        Mode::Check => Ok(Outcome::Success),
         Mode::Print => {
             let lines = commands
                 .iter()
@@ -35,7 +36,7 @@ fn run(cli: Cli) -> Result<Option<ExitStatus>, vai::Error> {
             for line in lines {
                 println!("{line}");
             }
-            Ok(None)
+            Ok(Outcome::Success)
         }
         Mode::DryRun => {
             let lines = commands
@@ -45,21 +46,9 @@ fn run(cli: Cli) -> Result<Option<ExitStatus>, vai::Error> {
             for line in lines {
                 println!("{line}");
             }
-            Ok(None)
+            Ok(Outcome::Success)
         }
-        Mode::Exec => {
-            for cmd in commands {
-                let mut command = Command::try_from(cmd)?;
-                let status = command.status().map_err(|source| vai::Error::Execute {
-                    program: command.get_program().to_string_lossy().into_owned(),
-                    source,
-                })?;
-                if !status.success() {
-                    return Ok(Some(status));
-                }
-            }
-            Ok(None)
-        }
+        Mode::Exec(options) => exec::run_sequential(&commands, &options),
     }
 }
 

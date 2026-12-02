@@ -35,7 +35,7 @@ $ vai params.toml --exec -s loop -- cargo build --target '%{target.*}' --profile
 ```
 
 ```text
-vai <CONFIG> [--format toml|json] [--check | --exec [-n]] [-s loop|matrix] [-- TEMPLATE...]
+vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 Run `vai --help` for the options.
@@ -78,7 +78,8 @@ echo 'Hello,' Brazil
 - `loop` pairs placeholders by what their wildcard segments matched: the same keys, or the same array indices. `%{out.lib-*}` and `%{out.bin-*}` do not pair, because `lib-a` and `bin-a` are different keys. The first placeholder sets the row order.
 - `matrix` crosses the value lists in template order; the last placeholder varies fastest. It ignores keys.
 - The first template word is the program. The first `--` ends vai's options; a later `--` is an ordinary template word.
-- Programs are spawned directly, without a shell, in template order. `--exec` stops at the first nonzero status. Printed output is shell-quoted, one line per command. `-n` prints the commands `--exec` would run.
+- Programs are spawned directly, without a shell, in template order. Printed output is shell-quoted, one line per command. `-n` prints the commands `--exec` would run.
+- `--exec` prints each command to standard error, in the same form as `-n`, before running it. It stops at the first nonzero status and exits with it. `--keep-going` runs every command and then exits with the status of the first one that failed.
 - `-` reads standard input. `--format` is required for standard input and for paths without a `.toml` or `.json` extension.
 
 ## Caveats
