@@ -27,7 +27,7 @@ cargo run -p vai -- params.toml -- echo '%{name}'
 
 ## Architecture
 
-One crate, `crates/vai`, with a library and the CLI binary:
+One crate, `crates/vai`, with a library and the CLI binary. The library modules are:
 
 - **`pattern`** — the glob language of one placeholder body and `Pattern::parse`.
   It stays free of `Value`, the filesystem, and clap.
@@ -38,6 +38,10 @@ One crate, `crates/vai`, with a library and the CLI binary:
 - **`expand`** — slots, `Strategy`, and `Vec<Cmd>`. It stays free of clap and processes.
 - **`load`** — TOML or JSON into one ordered `serde_json::Value`.
 - **`command`** — `Cmd` and the conversion to `Command`.
+
+The binary declares `cli` and `exec` as private modules; they are not part of the
+library API and use only its public items:
+
 - **`exec`** — running a `Vec<Cmd>`: echo, spawn, wait, and `Outcome`. It stays
   free of clap parsing; it receives the resolved `ExecOptions`.
 - **`cli`** — clap and `Mode`. It does not walk paths. Its strategy enum maps onto
