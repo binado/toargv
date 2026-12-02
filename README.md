@@ -56,6 +56,18 @@ A placeholder is `%{pattern}`. The pattern is dotted segments, and each segment 
 
 `%{builds.*.target}` reads `target` inside each child of `builds`. `%{builds.{gnu,musl}.target}` reads two named children. `%{**.target}` reads every `target` at any depth. A pattern can hold several wildcards, and a match must end on a string, number, or boolean.
 
+`%{hello.*}` matches every element of an array, so each element becomes its own command:
+
+```toml
+hello = ["World", "Brazil"]
+```
+
+```console
+$ vai hello.toml -- echo Hello, '%{hello.*}'
+echo 'Hello,' World
+echo 'Hello,' Brazil
+```
+
 `%%{` is a literal `%{`. Everything else outside a placeholder, braces and backslashes included, is literal, so JSON arguments need no escaping.
 
 ## Features
