@@ -12,7 +12,7 @@ use vai::Format;
     version,
     about = "Turn a TOML or JSON file into commands",
     override_usage = "vai <CONFIG> [--format <FORMAT>] \
-        [--check | --exec [-n] [--keep-going] [-j <N> [--log-dir <DIR>]]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
+        [--json | --check | --exec [-n] [--keep-going] [-j <N> [--log-dir <DIR>]]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
 )]
 pub struct Cli {
     /// TOML or JSON parameter file, or `-` for standard input.
@@ -33,6 +33,10 @@ pub struct Cli {
     /// Run each expanded command.
     #[arg(long)]
     pub exec: bool,
+
+    /// Print the expanded commands as a JSON array of argument arrays.
+    #[arg(long, conflicts_with_all = ["check", "exec", "dry_run", "keep_going", "jobs"])]
+    pub json: bool,
 
     /// Print the --exec commands instead of running them.
     #[arg(short = 'n', long, requires = "exec")]
@@ -89,6 +93,8 @@ pub enum Mode {
     Check,
     /// Render each command as shell syntax.
     Print,
+    /// Render the expanded argument vectors as JSON.
+    Json,
     /// Render what [`Mode::Exec`] would execute as shell syntax.
     DryRun,
     /// Execute each command.
@@ -119,6 +125,8 @@ impl Cli {
                 jobs: self.jobs,
                 log_dir: self.log_dir.clone(),
             })
+        } else if self.json {
+            Mode::Json
         } else {
             Mode::Print
         }

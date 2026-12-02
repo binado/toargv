@@ -35,10 +35,17 @@ $ vai params.toml --exec -s loop -- cargo build --target '%{target.*}' --profile
 ```
 
 ```text
-vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going] [-j N]] [-s loop|matrix] [-- TEMPLATE...]
+vai <CONFIG> [--format toml|json] [--json | --check | --exec [-n] [--keep-going] [-j N [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 Run `vai --help` for the options.
+
+Use `--json` for machine-readable output. Each inner array starts with the program and contains one string per argument. An empty template produces `[[]]`.
+
+```console
+$ vai params.toml --json -- cargo build --target '%{target.*}'
+[["cargo","build","--target","wasm32-unknown-unknown"],["cargo","build","--target","x86_64-unknown-linux-gnu"]]
+```
 
 ## Placeholders
 

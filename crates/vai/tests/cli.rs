@@ -81,6 +81,40 @@ fn prints_a_blank_line_for_an_empty_template() {
 }
 
 #[test]
+fn json_prints_expanded_argv_in_order() {
+    let output = vai_stdin(
+        &[
+            "-",
+            "--format",
+            "json",
+            "--json",
+            "--",
+            "%{program.*}",
+            "%{text}",
+            "",
+            "--json",
+        ],
+        r#"{"program":{"zz":"first","aa":"second"},"text":"a b\n\u0000\""}"#,
+    );
+    assert!(output.status.success(), "{output:?}");
+    let argv: Vec<Vec<String>> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        argv,
+        [
+            ["first", "a b\n\0\"", "", "--json"],
+            ["second", "a b\n\0\"", "", "--json"],
+        ],
+    );
+}
+
+#[test]
+fn json_prints_one_empty_argv_for_an_empty_template() {
+    let (_directory, config) = fixture("");
+
+    assert_stdout(vai(&[&config, "--json"]), "[[]]\n");
+}
+
+#[test]
 fn quotes_values_and_keeps_argument_boundaries() {
     let (_directory, config) = fixture("text = \"a b\"\n");
 
@@ -165,6 +199,7 @@ fn invalid_values_report_the_path() {
         vec![config.as_str(), "--", "%{target.*}"],
         vec![config.as_str(), "--check", "--", "%{target.*}"],
         vec![config.as_str(), "--exec", "--", "%{target.*}"],
+        vec![config.as_str(), "--json", "--", "%{target.*}"],
     ] {
         assert_failure(vai(&arguments), 1, "target.zz");
     }
@@ -198,6 +233,12 @@ fn conflicting_modes_are_usage_errors() {
         &["--check", "--exec"][..],
         &["--check", "-n"],
         &["--check", "-n", "--exec"],
+        &["--json", "--check"],
+        &["--json", "--exec"],
+        &["--json", "-n"],
+        &["--json", "--exec", "-n"],
+        &["--json", "--keep-going"],
+        &["--json", "--jobs", "2"],
         &["--exec=true"],
         &["-n"],
         &["-s", "diagonal"],
