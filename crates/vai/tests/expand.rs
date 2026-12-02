@@ -854,3 +854,33 @@ fn keys_with_dots_and_spaces_are_one_argument() {
         lines(&[&["a.b c"], &["d"]])
     );
 }
+
+#[test]
+fn patterns_with_the_same_segments_share_one_slot() {
+    let document = json!({"a": {"x": "1", "y": "2"}});
+    let words = ["echo", "%{a.*}", r"%{\a.*}"];
+    let expected = lines(&[&["echo", "1", "1"], &["echo", "2", "2"]]);
+
+    assert_eq!(commands(document.clone(), &words), expected);
+    for strategy in [Strategy::Loop, Strategy::Matrix] {
+        assert_eq!(
+            argv(document.clone(), &words, Some(strategy)).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn an_escaped_star_selects_the_key_named_star_and_is_its_own_slot() {
+    let document = json!({"a": {"*": "star", "x": "1"}});
+
+    assert_eq!(
+        commands(document.clone(), &["echo", r"%{a.\*}"]),
+        lines(&[&["echo", "star"]])
+    );
+    // `a.\*` matches once, so it is a constant beside the varying `a.*`.
+    assert_eq!(
+        commands(document, &["echo", "%{a.*}", r"%{a.\*}"]),
+        lines(&[&["echo", "star", "star"], &["echo", "1", "star"]])
+    );
+}

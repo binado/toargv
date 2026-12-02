@@ -899,3 +899,15 @@ fn dry_run_ignores_jobs() {
     assert!(with_jobs.status.success(), "{with_jobs:?}");
     assert_eq!(dry_run.stdout, with_jobs.stdout);
 }
+
+#[test]
+fn placeholders_that_differ_only_by_a_redundant_escape_share_an_axis() {
+    let (_directory, config) = fixture("[a]\nx = \"1\"\ny = \"2\"\n");
+
+    for strategy in [&[][..], &["-s", "loop"], &["-s", "matrix"]] {
+        let mut arguments = vec![config.as_str()];
+        arguments.extend_from_slice(strategy);
+        arguments.extend(["--", "echo", "%{a.*}", r"%{\a.*}"]);
+        assert_stdout(vai(&arguments), "echo 1 1\necho 2 2\n");
+    }
+}

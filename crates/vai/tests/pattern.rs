@@ -92,3 +92,35 @@ fn offsets_count_bytes_after_multibyte_characters() {
     at("é.[", 3, PatternErrorKind::UnclosedClass);
     at("éé{", 4, PatternErrorKind::UnclosedAlternation);
 }
+
+#[test]
+fn patterns_that_parse_to_the_same_segments_are_equal() {
+    use std::collections::HashSet;
+    let first = Pattern::parse("ab").unwrap();
+    for source in ["ab", r"\a\b", r"a\b", r"\ab"] {
+        assert_eq!(Pattern::parse(source).unwrap(), first, "{source}");
+    }
+    let set: HashSet<Pattern> = ["a.*", r"\a.*"]
+        .iter()
+        .map(|source| Pattern::parse(source).unwrap())
+        .collect();
+    assert_eq!(set.len(), 1);
+    assert_eq!(Pattern::parse(r"\a.*").unwrap().to_string(), r"\a.*");
+}
+
+#[test]
+fn escaped_wildcards_and_different_globs_stay_distinct() {
+    for (left, right) in [
+        (r"a.\*", "a.*"),
+        (r"\*", "*"),
+        (r"\?", "?"),
+        ("{x,y}", "{y,x}"),
+        ("a**", "*"),
+    ] {
+        assert_ne!(
+            Pattern::parse(left).unwrap(),
+            Pattern::parse(right).unwrap(),
+            "{left} vs {right}"
+        );
+    }
+}
