@@ -1,9 +1,11 @@
-use std::ffi::OsString;
 use std::process::{self, Command, ExitStatus};
+
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
 
 use clap::Parser;
 use vai::cli::{Cli, Mode};
-use vai::{Cmd, Invocation, load_cmd_config, render_command, render_shell};
+use vai::{Template, expand, load_config, render_command, render_shell};
 
 fn main() {
     let cli = Cli::parse();
@@ -19,37 +21,44 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<Option<ExitStatus>, vai::Error> {
-    let config = load_cmd_config(&cli.config, cli.format)?;
-    let cmd = |program: Option<&OsString>| {
-        Cmd::try_from(Invocation {
-            config: &config,
-            program: program.map(OsString::as_os_str),
-            extra: &cli.extra,
-        })
-    };
+    let value = load_config(&cli.config, cli.format)?;
+    let template = Template::parse(&cli.template)?;
+    let commands = expand(&value, &template, cli.strategy.map(Into::into))?;
 
     match cli.mode() {
-        Mode::Check => {
-            cmd(None)?;
-            Ok(None)
-        }
+        Mode::Check => Ok(None),
         Mode::Print => {
-            println!("{}", render_shell(&cmd(None)?.argv())?);
+            let lines = commands
+                .iter()
+                .map(|cmd| render_shell(&cmd.argv()))
+                .collect::<Result<Vec<_>, _>>()?;
+            for line in lines {
+                println!("{line}");
+            }
             Ok(None)
         }
-        Mode::DryRun { program } => {
-            println!("{}", render_command(&Command::try_from(cmd(program)?)?)?);
+        Mode::DryRun => {
+            let lines = commands
+                .iter()
+                .map(|cmd| render_command(&Command::try_from(cmd)?))
+                .collect::<Result<Vec<_>, _>>()?;
+            for line in lines {
+                println!("{line}");
+            }
             Ok(None)
         }
-        Mode::Exec { program } => {
-            let mut command = Command::try_from(cmd(program)?)?;
-            command
-                .status()
-                .map(Some)
-                .map_err(|source| vai::Error::Execute {
+        Mode::Exec => {
+            for cmd in commands {
+                let mut command = Command::try_from(cmd)?;
+                let status = command.status().map_err(|source| vai::Error::Execute {
                     program: command.get_program().to_string_lossy().into_owned(),
                     source,
-                })
+                })?;
+                if !status.success() {
+                    return Ok(Some(status));
+                }
+            }
+            Ok(None)
         }
     }
 }
@@ -64,8 +73,6 @@ fn exit_code(status: ExitStatus) -> i32 {
 
 #[cfg(unix)]
 fn signal_exit_code(status: ExitStatus) -> Option<i32> {
-    use std::os::unix::process::ExitStatusExt;
-
     status.signal().map(|signal| 128 + signal)
 }
 

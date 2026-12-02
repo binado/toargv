@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
-/// A configuration, specification, rendering, or execution failure.
+/// A configuration, template, expansion, rendering, or execution failure.
 #[derive(Debug, Error)]
 pub enum Error {
     /// A configuration file could not be read.
@@ -31,21 +31,21 @@ pub enum Error {
         message: String,
     },
 
-    /// The configuration has the wrong shape.
+    /// A template word could not be parsed.
     #[error(transparent)]
-    Schema(#[from] crate::spec::SchemaError),
+    Template(#[from] TemplateError),
 
-    /// The configuration, with the extra arguments, cannot be expanded.
+    /// A placeholder path does not resolve to a usable value.
     #[error(transparent)]
-    Semantic(#[from] crate::spec::SemanticError),
+    Lookup(#[from] LookupError),
+
+    /// Placeholders could not be combined into commands.
+    #[error(transparent)]
+    Expand(#[from] ExpandError),
 
     /// The configuration format cannot be inferred and was not given.
     #[error("cannot infer the format of `{0}`: pass --format toml or --format json")]
     MissingFormat(PathBuf),
-
-    /// Both the configuration and the caller name a program.
-    #[error("--exec=PROGRAM cannot be used when the configuration sets `command`")]
-    CommandConflict,
 
     /// A child process could not be started.
     #[error("failed to execute `{program}`: {source}")]
@@ -57,11 +57,111 @@ pub enum Error {
         source: io::Error,
     },
 
-    /// Process execution was requested without a command.
-    #[error("no command to run: set `command` in the configuration, or pass --exec=PROGRAM")]
+    /// Process execution was requested and the template names no program.
+    #[error("no command to run: the template is empty")]
     MissingCommand,
 
     /// An argument cannot be represented as safe shell syntax.
     #[error("argument cannot be represented in shell syntax: {0:?}")]
     Unquotable(String),
+}
+
+/// A template word is not a valid pattern of literals and placeholders.
+#[derive(Clone, Debug, Eq, PartialEq, Error)]
+#[error("invalid template argument {argument} at byte {offset}: {message}")]
+pub struct TemplateError {
+    /// Index of the template word, starting at zero.
+    pub argument: usize,
+    /// Byte offset of the invalid span in that word.
+    pub offset: usize,
+    /// Why the word could not be parsed.
+    pub message: String,
+}
+
+impl TemplateError {
+    pub(crate) fn new(argument: usize, offset: usize, message: impl Into<String>) -> Self {
+        Self {
+            argument,
+            offset,
+            message: message.into(),
+        }
+    }
+}
+
+/// A placeholder path does not select a string, number, or boolean.
+#[derive(Clone, Debug, Eq, PartialEq, Error)]
+#[error("{}", lookup_message(path, message))]
+pub struct LookupError {
+    /// Configuration path of the rejected value. Empty at the document root.
+    pub path: String,
+    /// Why the value cannot be used.
+    pub message: String,
+}
+
+impl LookupError {
+    pub(crate) fn new(path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            message: message.into(),
+        }
+    }
+}
+
+fn lookup_message(path: &str, message: &str) -> String {
+    if path.is_empty() {
+        format!("invalid value: {message}")
+    } else {
+        format!("invalid value at `{path}`: {message}")
+    }
+}
+
+/// Varying placeholders could not be combined.
+#[derive(Clone, Debug, Eq, PartialEq, Error)]
+pub enum ExpandError {
+    /// Two or more varying placeholders were given no strategy.
+    #[error("{}", strategy_required(paths))]
+    StrategyRequired {
+        /// Placeholder paths, in template order.
+        paths: Vec<String>,
+    },
+
+    /// `loop` was asked to pair an object axis with an array axis.
+    #[error("`loop` cannot pair an object (`{object}`) with an array (`{array}`)")]
+    LoopKind {
+        /// Placeholder path of the object axis.
+        object: String,
+        /// Placeholder path of the array axis.
+        array: String,
+    },
+
+    /// `loop` object axes do not have the same keys.
+    #[error("`loop` cannot pair `{first}` and `{other}`: different key sets")]
+    LoopKeys {
+        /// Placeholder path of the first axis.
+        first: String,
+        /// Placeholder path of the axis whose keys differ.
+        other: String,
+    },
+
+    /// `loop` array axes do not have the same length.
+    #[error("`loop` cannot pair `{first}` and `{other}`: lengths {first_len} and {other_len}")]
+    LoopLength {
+        /// Placeholder path of the first axis.
+        first: String,
+        /// Placeholder path of the axis whose length differs.
+        other: String,
+        /// Length of the first axis.
+        first_len: usize,
+        /// Length of the other axis.
+        other_len: usize,
+    },
+}
+
+fn strategy_required(paths: &[String]) -> String {
+    let paths = paths
+        .iter()
+        .map(|path| format!("`{path}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("two or more varying placeholders require `-s loop` or `-s matrix`: {paths}")
 }

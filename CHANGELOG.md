@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Replace the command document with a parameter file and an argv template. A `*` placeholder runs one command per match, and `-s loop|matrix` combines varying placeholders ([#26](https://github.com/binado/vai/issues/26))
+
 ## [0.2.0](https://github.com/binado/vai/compare/v0.1.2...v0.2.0) - 2026-12-01
 
 ### Changed

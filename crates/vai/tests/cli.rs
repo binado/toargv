@@ -32,7 +32,7 @@ fn vai_stdin(arguments: &[&str], input: &str) -> Output {
 
 fn fixture(config: &str) -> (TempDir, String) {
     let directory = tempfile::tempdir().unwrap();
-    let config_path = directory.path().join("config.toml");
+    let config_path = directory.path().join("params.toml");
     fs::write(&config_path, config).unwrap();
     (directory, config_path.to_string_lossy().into_owned())
 }
@@ -48,124 +48,145 @@ fn assert_stdout(output: Output, expected: &str) {
 fn assert_failure(output: Output, code: i32, message: &str) {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(code), "{stderr}");
-    assert!(output.stdout.is_empty());
+    assert!(output.stdout.is_empty(), "{stderr}");
     assert!(stderr.contains(message), "{stderr}");
 }
 
-const README: &str = "\
-command = [\"external-cli\", \"build\"]
-args = [\"in.txt\", \"out.txt\"]
+const TARGETS: &str = "\
+[target]
+zz = \"wasm32\"
+aa = \"x86_64\"
 
-[opts]
-versions = { value = [1, 2, 3], list = { join = \",\" } }
-verbose = true
-
-[style]
-separator = true
+[profile]
+aa = \"release\"
+zz = \"dev\"
 ";
 
-const OPTS: &str = "args = [\"two words\"]\n[opts]\nname = \"a b\"\n";
-
-#[cfg(unix)]
-const PRINT_ARGV: &str = r#"
-command = ["sh", "-c", 'printf "<%s>\n" "$@"', "argv"]
-args = ["two words", "$HOME"]
-[opts]
-name = "a;b"
-empty = ""
-"#;
-
 #[test]
-fn prints_the_full_command() {
-    let (_directory, config) = fixture(README);
+fn prints_one_line_per_command() {
+    let (_directory, config) = fixture(TARGETS);
 
     assert_stdout(
-        vai(&[&config]),
-        "external-cli build --versions '1,2,3' --verbose -- in.txt out.txt\n",
+        vai(&[&config, "--", "cargo", "build", "--target", "{target.*}"]),
+        "cargo build --target wasm32\ncargo build --target x86_64\n",
     );
 }
 
 #[test]
-fn prints_only_arguments_without_a_command() {
-    let (_directory, config) = fixture(OPTS);
-
-    assert_stdout(vai(&[&config]), "--name 'a b' 'two words'\n");
-}
-
-#[test]
-fn an_empty_config_prints_an_empty_line() {
-    let (_directory, config) = fixture("");
+fn prints_a_blank_line_for_an_empty_template() {
+    let (_directory, config) = fixture("name = \"x\"\n");
 
     assert_stdout(vai(&[&config]), "\n");
 }
 
 #[test]
-fn extra_goes_before_the_separator_and_is_not_consumed() {
-    let (_directory, config) = fixture(README);
+fn quotes_values_and_keeps_argument_boundaries() {
+    let (_directory, config) = fixture("text = \"a b\"\n");
+
+    assert_stdout(vai(&[&config, "--", "echo", "{text}"]), "echo 'a b'\n");
+}
+
+#[test]
+fn a_later_double_dash_is_a_template_word() {
+    let (_directory, config) = fixture("");
 
     assert_stdout(
-        vai(&[&config, "--", "--check", "-n", "--exec", "{x}"]),
-        "external-cli build --versions '1,2,3' --verbose --check -n --exec '{x}' -- in.txt out.txt\n",
+        vai(&[&config, "--", "echo", "--", "--check"]),
+        "echo -- --check\n",
     );
 }
 
 #[test]
-fn invalid_specs_report_the_path() {
-    let (_directory, config) = fixture("[opts]\nversions = { value = [1, {}] }\n");
+fn loop_and_matrix_are_selected_with_the_strategy_flag() {
+    let (_directory, config) = fixture(TARGETS);
+    let words = ["--", "echo", "{target.*}", "{profile.*}"];
 
-    for arguments in [
-        vec![&*config],
-        vec![&*config, "--check"],
-        vec![&*config, "--exec"],
-    ] {
-        assert_failure(vai(&arguments), 1, "opts.versions.value[1]");
-    }
+    let mut looped = vec![config.as_str(), "-s", "loop"];
+    looped.extend(words);
+    assert_stdout(vai(&looped), "echo wasm32 dev\necho x86_64 release\n");
+
+    let mut crossed = vec![config.as_str(), "-s", "matrix"];
+    crossed.extend(words);
+    assert_stdout(
+        vai(&crossed),
+        "echo wasm32 release\necho wasm32 dev\necho x86_64 release\necho x86_64 dev\n",
+    );
 }
 
 #[test]
-fn check_is_silent_and_validates_extra() {
-    let (_directory, config) =
-        fixture("command = [\"missing-program\"]\n[style]\nlist = \"spread\"\n[opts]\nxx = [1]\n");
+fn check_is_silent_and_still_requires_a_strategy() {
+    let (_directory, config) = fixture(TARGETS);
 
     assert_stdout(vai(&[&config, "--check"]), "");
-    assert_stdout(vai(&[&config, "--check", "--", "-v"]), "");
-    assert_failure(vai(&[&config, "--check", "--", "extra"]), 1, "`opts.xx`");
+    assert_stdout(
+        vai(&[
+            &config,
+            "--check",
+            "-s",
+            "loop",
+            "--",
+            "echo",
+            "{target.*}",
+            "{profile.*}",
+        ]),
+        "",
+    );
+    assert_failure(
+        vai(&[
+            &config,
+            "--check",
+            "--",
+            "echo",
+            "{target.*}",
+            "{profile.*}",
+        ]),
+        1,
+        "-s loop",
+    );
 }
 
 #[test]
-fn check_rejects_a_spread_followed_by_args() {
-    let (_directory, config) =
-        fixture("args = [\"p\"]\n[opts]\nxx = { value = [1], list = 'spread' }\n");
+fn invalid_templates_report_the_argument_and_offset() {
+    let (_directory, config) = fixture("");
 
-    assert_failure(vai(&[&config, "--check"]), 1, "set `style.separator`");
+    assert_failure(
+        vai(&[&config, "--", "echo", "{target*}"]),
+        1,
+        "argument 1 at byte 1",
+    );
 }
 
 #[test]
-fn a_spread_rejects_positional_extra_in_every_mode() {
-    let (_directory, config) =
-        fixture("command = [\"missing-program\"]\n[opts]\nxx = { value = [1], list = 'spread' }\n");
+fn invalid_values_report_the_path() {
+    let (_directory, config) = fixture("[target.zz]\nname = 1\n");
 
-    for flags in [&[][..], &["--exec"], &["--exec", "-n"]] {
-        let mut arguments = vec![&*config];
-        arguments.extend(flags);
-        arguments.extend(["--", "extra"]);
-        assert_failure(vai(&arguments), 1, "start the extra arguments with a flag");
-    }
-}
-
-#[test]
-fn check_rejects_invalid_values() {
-    for (config, path) in [
-        ("command = []", "command"),
-        ("[opts]\n\"two words\" = 1", "opts.\"two words\""),
-        (
-            "[opts]\nversions = { value = [1, '2,3'], list = { join = ',' } }",
-            "opts.versions.value[1]",
-        ),
+    for arguments in [
+        vec![config.as_str(), "--", "{target.*}"],
+        vec![config.as_str(), "--check", "--", "{target.*}"],
+        vec![config.as_str(), "--exec", "--", "{target.*}"],
     ] {
-        let (_directory, path_to_config) = fixture(config);
-        assert_failure(vai(&[&path_to_config, "--check"]), 1, path);
+        assert_failure(vai(&arguments), 1, "target.zz");
     }
+}
+
+#[test]
+fn an_invalid_file_is_reported_before_a_bad_template() {
+    let (_directory, config) = fixture("not toml");
+
+    assert_failure(vai(&[&config, "--", "{"]), 1, "failed to parse");
+}
+
+#[test]
+fn an_unquotable_value_prints_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("params.json");
+    fs::write(&config, r#"{"text":{"zz":"ok","aa":"a\u0000b"}}"#).unwrap();
+
+    assert_failure(
+        vai(&[config.to_str().unwrap(), "--", "echo", "{text.*}"]),
+        1,
+        "shell syntax",
+    );
 }
 
 #[test]
@@ -173,114 +194,146 @@ fn conflicting_modes_are_usage_errors() {
     let (_directory, config) = fixture("");
 
     for flags in [
-        &["--check", "--exec=true"][..],
-        &["--check", "-n", "--exec=true"],
-        &["--check", "--exec"],
+        &["--check", "--exec"][..],
         &["--check", "-n"],
-        &["--exec="],
-        // PROGRAM must be attached to --exec.
-        &["--exec", "true"],
-        &["-n", "--exec", "true"],
+        &["--check", "-n", "--exec"],
+        &["--exec=true"],
         &["-n"],
+        &["-s", "diagonal"],
     ] {
-        let mut arguments = vec![&*config];
+        let mut arguments = vec![config.as_str()];
         arguments.extend(flags);
         assert_eq!(vai(&arguments).status.code(), Some(2), "{flags:?}");
     }
 }
 
 #[test]
-fn exec_requires_a_command() {
-    let (_directory, config) = fixture(OPTS);
+fn exec_and_dry_run_reject_an_empty_template() {
+    let (_directory, config) = fixture("name = \"x\"\n");
 
-    assert_failure(vai(&[&config, "--exec"]), 1, "set `command`");
+    assert_failure(vai(&[&config, "--exec"]), 1, "the template is empty");
+    assert_failure(vai(&[&config, "--exec", "-n"]), 1, "the template is empty");
 }
 
 #[cfg(unix)]
 #[test]
 fn exec_preserves_argument_boundaries() {
-    let (_directory, config) = fixture(PRINT_ARGV);
+    let (_directory, config) = fixture("text = \"a;b\"\n");
 
     assert_stdout(
-        vai(&[&config, "--exec", "--", "ex tra"]),
-        "<--name>\n<a;b>\n<--empty>\n<>\n<ex tra>\n<two words>\n<$HOME>\n",
+        vai(&[
+            &config,
+            "--exec",
+            "--",
+            "sh",
+            "-c",
+            r#"printf '<%s>\n' "$@""#,
+            "argv",
+            "--",
+            "{text}",
+            "two words",
+            "$HOME",
+        ]),
+        "<-->\n<a;b>\n<two words>\n<$HOME>\n",
     );
 }
 
 #[cfg(unix)]
 #[test]
 fn exec_propagates_exit_codes_and_signals() {
-    let (_directory, exit) = fixture("command = [\"sh\", \"-c\", \"exit 7\"]");
-    let (_directory, signal) = fixture("command = [\"sh\", \"-c\", \"kill -TERM $$\"]");
+    let (_directory, config) = fixture("");
 
-    assert_eq!(vai(&[&exit, "--exec"]).status.code(), Some(7));
-    assert_eq!(vai(&[&signal, "--exec"]).status.code(), Some(128 + 15));
+    assert_eq!(
+        vai(&[&config, "--exec", "--", "sh", "-c", "exit 7"])
+            .status
+            .code(),
+        Some(7)
+    );
+    assert_eq!(
+        vai(&[&config, "--exec", "--", "sh", "-c", "kill -TERM $$"])
+            .status
+            .code(),
+        Some(128 + 15)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_stops_at_the_first_nonzero_status() {
+    let directory = tempfile::tempdir().unwrap();
+    let first = directory.path().join("first");
+    let second = directory.path().join("second");
+    let config = directory.path().join("params.toml");
+    fs::write(
+        &config,
+        format!(
+            "script = [\n  \"touch {}; exit 2\",\n  \"touch {}\",\n]\n",
+            first.display(),
+            second.display()
+        ),
+    )
+    .unwrap();
+
+    let output = vai(&[
+        config.to_str().unwrap(),
+        "--exec",
+        "--",
+        "sh",
+        "-c",
+        "{script.*}",
+    ]);
+
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(first.exists());
+    assert!(!second.exists());
 }
 
 #[test]
 fn exec_reports_a_missing_program() {
-    let (_directory, config) = fixture("command = [\"vai-no-such-program\"]");
+    let (_directory, config) = fixture("");
 
     assert_failure(
-        vai(&[&config, "--exec"]),
+        vai(&[&config, "--exec", "--", "vai-no-such-program"]),
         1,
         "failed to execute `vai-no-such-program`",
     );
 }
 
-#[cfg(unix)]
 #[test]
-fn exec_program_preserves_argument_boundaries() {
-    let (_directory, config) = fixture("args = [\"two words\", \"$HOME\"]");
+fn dry_run_prints_the_exec_commands() {
+    let (_directory, config) = fixture(TARGETS);
+    let words = ["--", "echo", "{target.*}"];
 
-    assert_stdout(
-        vai(&[&config, "--exec=printf", "--", "<%s>\n"]),
-        "<two words>\n<$HOME>\n",
+    let mut printed = vec![config.as_str()];
+    printed.extend(words);
+    let mut dry_run = vec![config.as_str(), "--exec", "-n"];
+    dry_run.extend(words);
+
+    let printed = vai(&printed);
+    let dry_run = vai(&dry_run);
+    assert!(printed.status.success());
+    assert_eq!(printed.stdout, dry_run.stdout);
+    assert_eq!(
+        String::from_utf8(dry_run.stdout).unwrap(),
+        "echo wasm32\necho x86_64\n"
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn exec_program_propagates_the_child_exit_code() {
-    let (_directory, config) = fixture("[opts]\nc = \"exit 7\"\n");
-
-    assert_eq!(vai(&[&config, "--exec=sh"]).status.code(), Some(7));
-}
-
-#[test]
-fn dry_run_prints_the_exec_command() {
-    let (_directory, config) = fixture(OPTS);
-
-    assert_stdout(
-        vai(&[&config, "-n", "--exec=my program"]),
-        "'my program' --name 'a b' 'two words'\n",
-    );
-}
-
-#[test]
-fn exec_program_conflicts_with_a_configured_command() {
-    let (_directory, config) = fixture(README);
-
-    for arguments in [
-        vec![&*config, "--exec=true"],
-        vec![&*config, "-n", "--exec=true"],
-    ] {
-        assert_failure(vai(&arguments), 1, "--exec=PROGRAM cannot be used");
-    }
 }
 
 #[test]
 fn reads_standard_input() {
     assert_stdout(
-        vai_stdin(&["-", "--format", "toml"], OPTS),
-        "--name 'a b' 'two words'\n",
+        vai_stdin(
+            &["-", "--format", "toml", "--", "echo", "{name}"],
+            "name = \"a b\"\n",
+        ),
+        "echo 'a b'\n",
     );
     assert_stdout(
         vai_stdin(
-            &["-", "--format", "json"],
-            r#"{"style":{"assign":"equals"},"opts":{"zz":{"value":1},"aa":{"value":2,"assign":"space"}}}"#,
+            &["-", "--format", "json", "--", "echo", "{*}"],
+            r#"{"zz":1,"aa":2}"#,
         ),
-        "'--zz=1' --aa 2\n",
+        "echo 1\necho 2\n",
     );
     assert_failure(vai(&["-"]), 1, "--format");
 }
@@ -288,14 +341,14 @@ fn reads_standard_input() {
 #[test]
 fn extensionless_paths_require_a_format() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("config");
-    fs::write(&path, OPTS).unwrap();
+    let path = directory.path().join("params");
+    fs::write(&path, "name = \"a b\"\n").unwrap();
     let path = path.to_str().unwrap();
 
     assert_failure(vai(&[path]), 1, "--format");
     assert_stdout(
-        vai(&[path, "--format", "toml"]),
-        "--name 'a b' 'two words'\n",
+        vai(&[path, "--format", "toml", "--", "echo", "{name}"]),
+        "echo 'a b'\n",
     );
 }
 
@@ -308,21 +361,7 @@ fn config_is_required() {
 #[cfg(unix)]
 #[test]
 fn exec_does_not_consume_the_config() {
-    let (_directory, config) = fixture("command = [\"echo\", \"ok\"]");
+    let (_directory, config) = fixture("");
 
-    assert_stdout(vai(&["--exec", &config]), "ok\n");
-}
-
-#[test]
-fn dry_run_prints_the_configured_command() {
-    let (_directory, config) = fixture("command = [\"missing-program\"]\nargs = [\"a b\"]");
-
-    assert_stdout(vai(&[&config, "--exec", "-n"]), "missing-program 'a b'\n");
-}
-
-#[test]
-fn dry_run_requires_a_command() {
-    let (_directory, config) = fixture(OPTS);
-
-    assert_failure(vai(&[&config, "--exec", "-n"]), 1, "set `command`");
+    assert_stdout(vai(&["--exec", &config, "--", "echo", "ok"]), "ok\n");
 }
