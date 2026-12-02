@@ -91,13 +91,27 @@ fn an_empty_word_list_is_an_empty_template() {
 }
 
 #[test]
-fn key_selectors_require_exactly_one_non_globstar_capture() {
-    for word in ["é%{k:name}", "é%{k:*.?}", "é%{k:**.name}"] {
-        assert_eq!(
-            parse_error(&["echo", word]),
-            (1, 6, TemplateErrorKind::InvalidKeyPattern),
-            "{word}"
-        );
+fn key_selectors_reject_patterns_without_exactly_one_wildcard() {
+    for (word, kind) in [
+        ("é%{k:name}", TemplateErrorKind::KeyPatternWithoutWildcard),
+        ("é%{k:a.b}", TemplateErrorKind::KeyPatternWithoutWildcard),
+        ("é%{k:*.?}", TemplateErrorKind::KeyPatternWithManyWildcards),
+        ("é%{k:**.name}", TemplateErrorKind::KeyPatternWithGlobStar),
+        ("é%{k:*.**.name}", TemplateErrorKind::KeyPatternWithGlobStar),
+    ] {
+        assert_eq!(parse_error(&["echo", word]), (1, 6, kind), "{word}");
+    }
+}
+
+#[test]
+fn value_selectors_accept_globstar_and_many_wildcards() {
+    assert!(Template::parse(["%{v:**.target}", "%{v:*.*}"]).is_ok());
+}
+
+#[test]
+fn other_colons_stay_in_the_pattern() {
+    for word in ["%{a:b}", "%{key:*}", "%{kk:x}", "%{K:x}", "%{x.k:y}"] {
+        assert!(Template::parse([word]).is_ok(), "{word}");
     }
 }
 

@@ -18,14 +18,37 @@ pub struct Template {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Part {
     Literal(String),
-    /// An index into [`Template::placeholders`].
+    /// An index into [`Template::placeholders`], and what to render from it.
     Slot(usize, Selector),
 }
 
+/// What a placeholder renders for the pattern's matches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Selector {
+    /// The matched scalar.
     Value,
+    /// The key or index captured by the pattern's only wildcard. It shares the
+    /// slot of the same pattern selected as a value.
     Key,
+}
+
+/// Why `pattern` cannot name a key, if it cannot.
+fn key_pattern_error(pattern: &Pattern) -> Option<TemplateErrorKind> {
+    let mut wildcards = pattern.wildcards();
+    match (wildcards.next(), wildcards.next()) {
+        (None, _) => Some(TemplateErrorKind::KeyPatternWithoutWildcard),
+        (Some(first), None) if first.is_glob_star() => {
+            Some(TemplateErrorKind::KeyPatternWithGlobStar)
+        }
+        (Some(_), None) => None,
+        (Some(_), Some(_)) => {
+            if pattern.wildcards().any(|segment| segment.is_glob_star()) {
+                Some(TemplateErrorKind::KeyPatternWithGlobStar)
+            } else {
+                Some(TemplateErrorKind::KeyPatternWithManyWildcards)
+            }
+        }
+    }
 }
 
 impl Template {
@@ -103,16 +126,14 @@ fn parse_word(
                 offset: pattern_start + error.offset,
                 kind: TemplateErrorKind::Pattern(error.kind),
             })?;
-            if selector == Selector::Key {
-                let mut captures = pattern.segments().iter().filter(|s| s.literal().is_none());
-                if !captures.next().is_some_and(|s| !s.is_glob_star()) || captures.next().is_some()
-                {
-                    return Err(TemplateError {
-                        argument,
-                        offset: pattern_start,
-                        kind: TemplateErrorKind::InvalidKeyPattern,
-                    });
-                }
+            if selector == Selector::Key
+                && let Some(kind) = key_pattern_error(&pattern)
+            {
+                return Err(TemplateError {
+                    argument,
+                    offset: pattern_start,
+                    kind,
+                });
             }
             if !literal.is_empty() {
                 parts.push(Part::Literal(std::mem::take(&mut literal)));

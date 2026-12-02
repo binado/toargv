@@ -22,7 +22,7 @@ pub struct Cli {
     #[arg(long, value_enum)]
     pub format: Option<Format>,
 
-    /// How to combine two or more varying placeholders.
+    /// How to combine two or more varying patterns.
     #[arg(short = 's', long, value_enum, value_name = "STRATEGY")]
     pub strategy: Option<Strategy>,
 
@@ -68,12 +68,12 @@ pub struct Cli {
     pub template: Vec<String>,
 }
 
-/// How the command line asks to combine varying placeholders.
+/// How the command line asks to combine varying patterns.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum Strategy {
-    /// Pair placeholders by object key or array index.
+    /// Pair patterns by object key or array index.
     Loop,
-    /// Cross placeholders, with the last one varying fastest.
+    /// Cross patterns, with the last one varying fastest.
     Matrix,
 }
 

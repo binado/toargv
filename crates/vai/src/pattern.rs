@@ -124,6 +124,14 @@ impl Pattern {
     pub(crate) fn segments(&self) -> &[Segment] {
         &self.segments
     }
+
+    /// The segments that capture what they matched, in order. A match carries
+    /// one capture for each.
+    pub(crate) fn wildcards(&self) -> impl Iterator<Item = &Segment> {
+        self.segments
+            .iter()
+            .filter(|segment| segment.literal().is_none())
+    }
 }
 
 impl fmt::Display for Pattern {

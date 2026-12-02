@@ -107,9 +107,17 @@ pub enum TemplateErrorKind {
     /// The placeholder body is not a valid pattern.
     #[error("{0}")]
     Pattern(PatternErrorKind),
-    /// A key selector requires exactly one capture of a key or index.
-    #[error("key selector requires exactly one non-literal segment and cannot use `**`")]
-    InvalidKeyPattern,
+    /// A `k:` pattern names a single key, so it has no segment to capture.
+    /// Use `%{v:...}` or the literal key.
+    #[error("`k:` needs a wildcard segment to capture; a literal path already names its key")]
+    KeyPatternWithoutWildcard,
+    /// A `k:` pattern has several segments that capture. Split it into one
+    /// placeholder for each.
+    #[error("`k:` needs exactly one wildcard segment, found several")]
+    KeyPatternWithManyWildcards,
+    /// A `k:` pattern contains `**`, which spans several keys.
+    #[error("`k:` cannot use `**`, which spans several keys")]
+    KeyPatternWithGlobStar,
 }
 
 /// A placeholder does not select a string, number, or boolean.
@@ -211,14 +219,14 @@ fn lookup_message(pattern: &str, location: &Location, kind: &LookupErrorKind) ->
     }
 }
 
-/// Varying placeholders could not be combined.
+/// Varying patterns could not be combined.
 #[derive(Clone, Debug, Eq, PartialEq, Error)]
 #[non_exhaustive]
 pub enum ExpandError {
-    /// Two or more varying placeholders were given no strategy.
+    /// Two or more varying patterns were given no strategy.
     #[error("{}", strategy_required(patterns))]
     StrategyRequired {
-        /// Placeholder patterns, in template order.
+        /// Patterns, in template order.
         patterns: Vec<String>,
     },
 
@@ -236,7 +244,7 @@ pub enum ExpandError {
     /// The command count of a `matrix` does not fit in memory.
     #[error("`matrix` of {} is too large to expand", pattern_list(patterns))]
     MatrixTooLarge {
-        /// Placeholder patterns, in template order.
+        /// Patterns, in template order.
         patterns: Vec<String>,
     },
 }

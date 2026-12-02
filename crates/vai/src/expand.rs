@@ -1,7 +1,7 @@
 //! Combines placeholder matches into commands.
 //!
 //! Lookup finds the matches of one pattern. This module decides which
-//! placeholders vary and how several varying ones line up.
+//! patterns vary and how several varying ones line up.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -71,6 +71,7 @@ pub fn expand(
         .collect())
 }
 
+/// All matches of one pattern. A single match is a constant.
 struct Slot {
     pattern: String,
     matches: Vec<Match>,
@@ -192,11 +193,7 @@ fn render(template: &Template, slots: &[Slot], row: &Row) -> Cmd {
                         let found = &slots[*slot].matches[row[*slot]];
                         match selector {
                             Selector::Value => Cow::Borrowed(found.value.as_str()),
-                            Selector::Key => match found.captures.as_slice() {
-                                [Capture::Key(key)] => Cow::Borrowed(key.as_str()),
-                                [Capture::Index(index)] => Cow::Owned(index.to_string()),
-                                _ => unreachable!("key selector requires one key or index capture"),
-                            },
+                            Selector::Key => found.captures[0].label(),
                         }
                     }
                 })

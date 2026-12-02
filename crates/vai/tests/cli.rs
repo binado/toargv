@@ -74,6 +74,16 @@ fn prints_one_line_per_command() {
 }
 
 #[test]
+fn key_placeholders_print_as_one_quoted_argument() {
+    let (_directory, config) = fixture("[m]\n\"a b\" = \"1\"\nc = \"2\"\n");
+
+    assert_stdout(
+        vai(&[&config, "--", "echo", "%{k:m.*}=%{v:m.*}"]),
+        "echo 'a b=1'\necho 'c=2'\n",
+    );
+}
+
+#[test]
 fn prints_a_blank_line_for_an_empty_template() {
     let (_directory, config) = fixture("name = \"x\"\n");
 

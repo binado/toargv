@@ -63,9 +63,9 @@ $ vai params.toml --json -- cargo build --target '%{target.*}'
 
 `%{builds.*.target}` reads `target` inside each child of `builds`. `%{builds.{gnu,musl}.target}` reads two named children. `%{**.target}` reads every `target` at any depth. A pattern can hold several wildcards, and a match must end on a string, number, or boolean.
 
-`%{k:pattern}` renders the object key or zero-based decimal array index matched by the pattern's one non-literal segment. The pattern must have exactly one such segment and cannot contain `**`. It must still end on a string, number, or boolean. For example, `echo '%{k:builds.*.target}' '%{v:builds.*.target}'` pairs each child key with its target value. Both placeholders share the same expansion axis.
+`%{k:pattern}` renders the object key or zero-based decimal array index matched by the pattern's one non-literal segment. The pattern must have exactly one segment that is not a plain key name (`*`, `?`, a class, or an alternation) and cannot contain `**`. It must still end on a string, number, or boolean. For example, `echo '%{k:builds.*.target}' '%{v:builds.*.target}'` pairs each child key with its target value. A `k:` and a `v:` placeholder with the same pattern share one axis. A pattern that matches once gives a constant key, and `*` over an array gives the index.
 
-The `k:` and `v:` prefixes are reserved at the start of a placeholder. Escape the colon to select a literal key starting with either prefix, as in `%{k\:name}` or `%{v\:name}`.
+The `k:` and `v:` prefixes are reserved at the start of a placeholder. Before this was added, `%{v:name}` selected the key `v:name`. Escape the colon to select a literal key starting with either prefix, as in `%{k\:name}` or `%{v\:name}`.
 
 `%{hello.*}` matches every element of an array, so each element becomes its own command:
 
@@ -86,7 +86,7 @@ echo 'Hello,' Brazil
 - The file is data. Each template word stays one argument.
 - A pattern that matches once is repeated on every command. All placeholders with the same pattern share one axis.
 - One varying axis needs no flag and produces one command per match, in file order. Two or more require `-s loop` or `-s matrix`.
-- `loop` pairs placeholders by what their wildcard segments matched: the same keys, or the same array indices. `%{out.lib-*}` and `%{out.bin-*}` do not pair, because `lib-a` and `bin-a` are different keys. The first placeholder sets the row order.
+- `loop` pairs axes by what their wildcard segments matched: the same keys, or the same array indices. `%{out.lib-*}` and `%{out.bin-*}` do not pair, because `lib-a` and `bin-a` are different keys. The first axis sets the row order.
 - `matrix` crosses the axes in template order. The last axis varies fastest, and matches are combined regardless of their captured keys or indices.
 - The first template word is the program. The first `--` ends vai's options; a later `--` is an ordinary template word.
 - Programs are spawned directly, without a shell, in template order. Printed output is shell-quoted, one line per command. `-n` prints the commands `--exec` would run.
