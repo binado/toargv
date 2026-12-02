@@ -12,7 +12,7 @@ use crate::load::Format;
     version,
     about = "Turn a TOML or JSON file into commands",
     override_usage = "vai <CONFIG> [--format <FORMAT>] \
-        [--check | --exec [-n] [--keep-going] [-j <N>]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
+        [--check | --exec [-n] [--keep-going] [-j <N> [--log-dir <DIR>]]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
 )]
 pub struct Cli {
     /// TOML or JSON parameter file, or `-` for standard input.
@@ -42,7 +42,7 @@ pub struct Cli {
     #[arg(long, requires = "exec", conflicts_with = "check")]
     pub keep_going: bool,
 
-    /// Run up to N commands at once, logging each one's output under `.vai/logs/`.
+    /// Run up to N commands at once, logging each one's output to a file.
     #[arg(
         short = 'j',
         long,
@@ -51,6 +51,13 @@ pub struct Cli {
         conflicts_with = "check"
     )]
     pub jobs: Option<NonZeroUsize>,
+
+    /// Directory for --jobs run logs [default: vai/logs in the state directory].
+    ///
+    /// Only used with --jobs; otherwise ignored, so the environment variable
+    /// never makes an unrelated invocation fail.
+    #[arg(long, value_name = "DIR", env = "VAI_LOG_DIR")]
+    pub log_dir: Option<PathBuf>,
 
     /// Command template. The first `--` ends vai's options.
     #[arg(last = true, value_name = "TEMPLATE")]
@@ -89,12 +96,14 @@ pub enum Mode {
 }
 
 /// How [`Mode::Exec`] runs the commands.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ExecOptions {
     /// Run every command even after one fails.
     pub keep_going: bool,
     /// Run this many commands at once, with output captured to log files.
     pub jobs: Option<NonZeroUsize>,
+    /// Directory that holds the per-run log directories, when given.
+    pub log_dir: Option<PathBuf>,
 }
 
 impl Cli {
@@ -108,6 +117,7 @@ impl Cli {
             Mode::Exec(ExecOptions {
                 keep_going: self.keep_going,
                 jobs: self.jobs,
+                log_dir: self.log_dir.clone(),
             })
         } else {
             Mode::Print

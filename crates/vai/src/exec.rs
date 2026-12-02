@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -77,8 +77,14 @@ fn spawn_error(command: &Command, source: io::Error) -> Error {
     }
 }
 
-/// Directory, relative to the working directory, that holds parallel run logs.
-pub const LOG_ROOT: &str = ".vai";
+/// The directory for parallel run logs when none is given: `vai/logs` under
+/// the user's state directory, else under the local data directory.
+pub fn default_log_dir() -> Result<PathBuf, Error> {
+    dirs::state_dir()
+        .or_else(dirs::data_local_dir)
+        .map(|base| base.join("vai").join("logs"))
+        .ok_or(Error::NoLogDir)
+}
 
 /// Lines of a failed command's log repeated after a parallel run.
 const TAIL_LINES: usize = 10;
@@ -86,7 +92,7 @@ const TAIL_BYTES: u64 = 64 * 1024;
 
 /// Runs up to `jobs` commands at once, each writing to its own log file.
 ///
-/// Logs go to a new directory under `.vai/logs/`, one file per command, whose
+/// Logs go to a new directory under `log_dir`, one file per command, whose
 /// first line is the rendered command. Standard input is closed for every
 /// command. Without `keep_going`, the first failure stops new commands from
 /// starting and running ones are left to finish. "First" is completion order.
@@ -95,10 +101,11 @@ pub fn run_parallel(
     commands: &[Cmd],
     jobs: NonZeroUsize,
     keep_going: bool,
+    log_dir: &Path,
 ) -> Result<Outcome, Error> {
     let prepared = prepare(commands)?;
     let total = prepared.len();
-    let run_dir = create_run_dir(Path::new(LOG_ROOT))?;
+    let run_dir = create_run_dir(log_dir)?;
     let width = total.to_string().len();
     let queue = Mutex::new(
         prepared
@@ -323,26 +330,14 @@ fn install_interrupt_handler(stop: &Arc<AtomicBool>, interrupted: &Arc<AtomicBoo
     });
 }
 
-/// Creates `<root>/logs/<UTC timestamp>/`, adding `-2`, `-3`, ... when a run
-/// in the same second already used the name, and a `.gitignore` in `root`.
-fn create_run_dir(root: &Path) -> Result<PathBuf, Error> {
-    let logs = root.join("logs");
+/// Creates `<logs>/<UTC timestamp>/`, adding `-2`, `-3`, ... when a run in the
+/// same second already used the name.
+fn create_run_dir(logs: &Path) -> Result<PathBuf, Error> {
     let log_error = |path: &Path| {
         let path = path.to_owned();
         move |source| Error::Log { path, source }
     };
-    fs::create_dir_all(&logs).map_err(log_error(&logs))?;
-
-    let ignore = root.join(".gitignore");
-    match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&ignore)
-    {
-        Ok(mut file) => file.write_all(b"*\n").map_err(log_error(&ignore))?,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(log_error(&ignore)(error)),
-    }
+    fs::create_dir_all(logs).map_err(log_error(logs))?;
 
     let stamp = utc_stamp(SystemTime::now());
     for attempt in 1.. {
