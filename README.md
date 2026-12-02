@@ -84,7 +84,7 @@ echo 'Hello,' Brazil
 ## Features
 
 - The file is data. Each template word stays one argument.
-- A pattern that matches once is repeated on every command. All placeholders with the same pattern share one axis.
+- A pattern that matches once is repeated on every command. All placeholders with the same pattern share one axis. Patterns are the same when they parse to the same segments, so an escape that does not change the meaning is ignored: `%{a.*}` and `%{\a.*}` share one axis, but `%{a.\*}` (the key named `*`) does not. Different globs that happen to select the same keys, such as `{x,y}` and `{y,x}`, are different patterns.
 - One varying axis needs no flag and produces one command per match, in file order. Two or more require `-s loop` or `-s matrix`.
 - `loop` pairs axes by what their wildcard segments matched: the same keys, or the same array indices. `%{out.lib-*}` and `%{out.bin-*}` do not pair, because `lib-a` and `bin-a` are different keys. The first axis sets the row order.
 - `matrix` crosses the axes in template order. The last axis varies fastest, and matches are combined regardless of their captured keys or indices.

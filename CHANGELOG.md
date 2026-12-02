@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Placeholders whose patterns parse to the same segments share one axis even when written differently, so `%{a.*}` and `%{\a.*}` no longer need a strategy ([#39](https://github.com/binado/vai/issues/39))
 - **Breaking:** a placeholder that starts with `k:` or `v:` selects by key or value instead of reading a literal key with that prefix; write `%{k\:name}` for the literal key
 - **Breaking:** the `cli` and `exec` modules are no longer part of the library API; they are private to the `vai` binary
 - **Breaking:** `--jobs` no longer writes `.vai/logs/` into the working directory, and no longer creates `.vai/.gitignore`. Logs go to `--log-dir`, else `$VAI_LOG_DIR`, else `vai/logs` under the user's state directory (the local data directory where there is no state directory)

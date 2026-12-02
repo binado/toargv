@@ -4,6 +4,7 @@
 //! never looks at a document; the lookup layer matches it against one.
 
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
 use thiserror::Error;
 
@@ -19,16 +20,42 @@ use thiserror::Error;
 ///
 /// A segment that is exactly `**` spans zero or more levels of the document. It
 /// must be followed by another segment.
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+///
+/// Two patterns are equal when they parse to the same segments, whatever their
+/// source text: `a` and `\a` are the same pattern. The source is kept only for
+/// display.
+#[derive(Clone, Debug)]
 pub struct Pattern {
     source: String,
     segments: Vec<Segment>,
 }
 
+impl PartialEq for Pattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.segments == other.segments
+    }
+}
+
+impl Eq for Pattern {}
+
+impl Hash for Pattern {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.segments.hash(state);
+    }
+}
+
+/// One dot-separated segment. Each segment has exactly one variant, chosen by
+/// [`Segment::from_pieces`].
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum Segment {
-    Glob(Vec<Piece>),
+    /// Text with no wildcard, which names one key. An escaped `\*` is a literal.
+    Literal(String),
+    /// Exactly `*`, the only glob that applies to arrays.
+    Star,
+    /// Exactly `**`, which spans zero or more levels.
     GlobStar,
+    /// Any other glob.
+    Glob(Vec<Piece>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -141,20 +168,31 @@ impl fmt::Display for Pattern {
 }
 
 impl Segment {
+    /// The one place that picks a segment's variant from its parsed pieces.
+    fn from_pieces(mut pieces: Vec<Piece>) -> Self {
+        match pieces.as_slice() {
+            [Piece::Lit(_)] => match pieces.pop() {
+                Some(Piece::Lit(text)) => Segment::Literal(text),
+                Some(other) => Segment::Glob(vec![other]),
+                None => Segment::Glob(pieces),
+            },
+            [Piece::Any] => Segment::Star,
+            [Piece::Any, Piece::Any] => Segment::GlobStar,
+            _ => Segment::Glob(pieces),
+        }
+    }
+
     /// The text of a segment with no wildcard, which names one key.
     pub(crate) fn literal(&self) -> Option<&str> {
         match self {
-            Segment::Glob(pieces) => match pieces.as_slice() {
-                [Piece::Lit(text)] => Some(text),
-                _ => None,
-            },
-            Segment::GlobStar => None,
+            Segment::Literal(text) => Some(text),
+            Segment::Star | Segment::GlobStar | Segment::Glob(_) => None,
         }
     }
 
     /// Whether this segment is exactly `*`, the only glob that applies to arrays.
     pub(crate) fn is_star(&self) -> bool {
-        matches!(self, Segment::Glob(pieces) if pieces.as_slice() == [Piece::Any])
+        matches!(self, Segment::Star)
     }
 
     pub(crate) fn is_glob_star(&self) -> bool {
@@ -164,6 +202,8 @@ impl Segment {
     /// Whether `key` matches this segment. `**` matches no single key.
     pub(crate) fn is_match(&self, key: &str) -> bool {
         match self {
+            Segment::Literal(text) => text == key,
+            Segment::Star => true,
             Segment::Glob(pieces) => match_pieces(pieces, key, &|rest| rest.is_empty()),
             Segment::GlobStar => false,
         }
@@ -243,14 +283,10 @@ impl Parser<'_> {
             if pieces.is_empty() {
                 return Err(self.error(start, PatternErrorKind::EmptySegment));
             }
-            let segment = if pieces == [Piece::Any, Piece::Any] {
-                if matches!(segments.last(), Some(Segment::GlobStar)) {
-                    return Err(self.error(start, PatternErrorKind::AdjacentGlobStar));
-                }
-                Segment::GlobStar
-            } else {
-                Segment::Glob(pieces)
-            };
+            let segment = Segment::from_pieces(pieces);
+            if segment.is_glob_star() && matches!(segments.last(), Some(Segment::GlobStar)) {
+                return Err(self.error(start, PatternErrorKind::AdjacentGlobStar));
+            }
             segments.push(segment);
             if self.peek() == Some('.') {
                 self.position += 1;
