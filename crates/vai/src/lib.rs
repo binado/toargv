@@ -1,39 +1,35 @@
-//! I/O and command execution for the `vai` configuration-to-command CLI.
+//! Turn a TOML or JSON value into commands.
 //!
-//! [`load_cmd_config`] reads a TOML or JSON file into a [`CmdConfig`]. With what
-//! the command line adds, an [`Invocation`] becomes a [`Cmd`], and a `Cmd` becomes
-//! the process to run, or to print with [`render_command`].
+//! [`load_config`] reads one document. [`Template::parse`] reads the command
+//! shape from words that follow `--`. [`expand()`] resolves placeholders and
+//! returns one [`Cmd`] per command. A `Cmd` becomes the process to run, or the
+//! line to print with [`render_shell`] and [`render_command`].
 #![warn(missing_docs)]
 
 /// Command-line parsing and resolved output modes.
 pub mod cli;
-/// The process built from a specification.
+/// The process built from an expanded template.
 pub mod command;
-/// Errors returned by loading, rendering, and execution.
+/// Errors returned by loading, expansion, rendering, and execution.
 pub mod error;
+/// Placeholder combination.
+pub mod expand;
 /// Configuration loading.
 pub mod load;
-/// The command specification: its schema, validation, and expansion.
-pub mod spec;
+mod lookup;
+/// The glob language inside a placeholder.
+pub mod pattern;
+/// Finding placeholders in template words.
+pub mod template;
 
 use std::borrow::Cow;
-use std::path::Path;
 use std::process::Command;
 
-pub use command::{Cmd, Invocation};
+pub use command::Cmd;
 pub use error::Error;
+pub use expand::{Strategy, expand};
 pub use load::{Format, load_config};
-pub use spec::CmdConfig;
-
-/// Loads a configuration, checking its syntax and then its schema.
-///
-/// What the values mean is checked when the configuration is expanded, with the
-/// extra arguments, by converting an [`Invocation`] into a [`Cmd`].
-///
-/// See [`load_config`] for how `source` and `format` are interpreted.
-pub fn load_cmd_config(source: &Path, format: Option<Format>) -> Result<CmdConfig, Error> {
-    Ok(CmdConfig::from_value(&load_config(source, format)?)?)
-}
+pub use template::Template;
 
 /// Renders an argument vector as shell syntax that preserves argument
 /// boundaries.

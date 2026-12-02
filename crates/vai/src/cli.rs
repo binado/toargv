@@ -1,8 +1,6 @@
-use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::Parser;
-use clap::builder::{OsStringValueParser, TypedValueParser};
+use clap::{Parser, ValueEnum};
 
 use crate::load::Format;
 
@@ -11,83 +9,81 @@ use crate::load::Format;
 #[command(
     name = "vai",
     version,
-    about = "Turn a TOML or JSON file into a command line",
+    about = "Turn a TOML or JSON file into commands",
     override_usage = "vai <CONFIG> [--format <FORMAT>] \
-        [--check | --exec[=<PROGRAM>] [-n]] [-- <EXTRA>...]"
+        [--check | --exec [-n]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
 )]
 pub struct Cli {
-    /// TOML or JSON file describing the command, or `-` for standard input
+    /// TOML or JSON parameter file, or `-` for standard input.
     pub config: PathBuf,
 
-    /// Configuration format, overriding the file extension
+    /// Configuration format, overriding the file extension.
     #[arg(long, value_enum)]
     pub format: Option<Format>,
 
-    /// Validate the configuration and extra arguments, printing nothing
+    /// How to combine two or more varying placeholders.
+    #[arg(short = 's', long, value_enum, value_name = "STRATEGY")]
+    pub strategy: Option<Strategy>,
+
+    /// Validate the template against the file, printing nothing.
     #[arg(long, short = 'c', conflicts_with_all = ["dry_run", "exec"])]
     pub check: bool,
 
-    /// Run the configuration's `command`, or PROGRAM if it sets none
-    // The value must be attached, or a bare --exec would consume CONFIG.
-    #[arg(
-        long,
-        value_name = "PROGRAM",
-        num_args = 0..=1,
-        require_equals = true,
-        value_parser = OsStringValueParser::new().try_map(nonempty_program)
-    )]
-    pub exec: Option<Option<OsString>>,
+    /// Run each expanded command.
+    #[arg(long)]
+    pub exec: bool,
 
-    /// Print the --exec command instead of running it
+    /// Print the --exec commands instead of running them.
     #[arg(short = 'n', long, requires = "exec")]
     pub dry_run: bool,
 
-    /// Arguments to pass through after the options
-    #[arg(last = true, value_name = "EXTRA")]
-    pub extra: Vec<String>,
+    /// Command template. The first `--` ends vai's options.
+    #[arg(last = true, value_name = "TEMPLATE")]
+    pub template: Vec<String>,
 }
 
-/// What a parsed invocation asks for, with the flag combinations already resolved.
-#[derive(Debug)]
-pub enum Mode<'a> {
-    /// Validate expansion without producing output.
-    Check,
-    /// Render the command, or only its arguments, as shell syntax.
-    Print,
-    /// Render what [`Mode::Exec`] would execute as shell syntax.
-    DryRun {
-        /// Program to print in place of the configuration's command.
-        program: Option<&'a OsString>,
-    },
-    /// Execute the command.
-    Exec {
-        /// Program to execute in place of the configuration's command.
-        program: Option<&'a OsString>,
-    },
+/// How the command line asks to combine varying placeholders.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum Strategy {
+    /// Pair placeholders by object key or array index.
+    Loop,
+    /// Cross placeholders, with the last one varying fastest.
+    Matrix,
 }
 
-impl Cli {
-    /// Resolves parsed flags into one mutually exclusive operating mode.
-    pub fn mode(&self) -> Mode<'_> {
-        if self.check {
-            return Mode::Check;
-        }
-        let Some(program) = &self.exec else {
-            return Mode::Print;
-        };
-        let program = program.as_ref();
-        if self.dry_run {
-            Mode::DryRun { program }
-        } else {
-            Mode::Exec { program }
+impl From<Strategy> for crate::expand::Strategy {
+    fn from(strategy: Strategy) -> Self {
+        match strategy {
+            Strategy::Loop => Self::Loop,
+            Strategy::Matrix => Self::Matrix,
         }
     }
 }
 
-fn nonempty_program(program: OsString) -> Result<OsString, &'static str> {
-    if program.is_empty() {
-        Err("the program cannot be empty")
-    } else {
-        Ok(program)
+/// What a parsed invocation asks for, with the flag combinations already resolved.
+#[derive(Debug)]
+pub enum Mode {
+    /// Validate expansion without producing output.
+    Check,
+    /// Render each command as shell syntax.
+    Print,
+    /// Render what [`Mode::Exec`] would execute as shell syntax.
+    DryRun,
+    /// Execute each command.
+    Exec,
+}
+
+impl Cli {
+    /// Resolves parsed flags into one mutually exclusive operating mode.
+    pub fn mode(&self) -> Mode {
+        if self.check {
+            Mode::Check
+        } else if self.dry_run {
+            Mode::DryRun
+        } else if self.exec {
+            Mode::Exec
+        } else {
+            Mode::Print
+        }
     }
 }

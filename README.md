@@ -1,6 +1,6 @@
 # vai
 
-`vai` turns a TOML or JSON file into a command line.
+`vai` turns a TOML or JSON file into commands.
 
 ## Installation
 
@@ -10,57 +10,73 @@ cargo install vai
 
 ## Usage
 
-Given `build.toml`:
+Given `params.toml`:
 
 ```toml
-command = ["external-cli", "build"]
-args = ["in.txt", "out.txt"]
+[target]
+wasm = "wasm32-unknown-unknown"
+gnu = "x86_64-unknown-linux-gnu"
 
-[opts]
-versions = { value = [1, 2, 3], list = { join = "," } }
-verbose = true
-
-[style]
-separator = true
+[profile]
+wasm = "dev"
+gnu = "release"
 ```
 
-Print the command, or run it:
+Print one command per target, or pair each target with the profile of the same name:
 
 ```console
-$ vai build.toml
-external-cli build --versions '1,2,3' --verbose -- in.txt out.txt
-$ vai build.toml --exec
+$ vai params.toml -- cargo build --target '%{target.*}'
+cargo build --target wasm32-unknown-unknown
+cargo build --target x86_64-unknown-linux-gnu
+$ vai params.toml -s loop -- cargo build --target '%{target.*}' --profile '%{profile.*}'
+cargo build --target wasm32-unknown-unknown --profile dev
+cargo build --target x86_64-unknown-linux-gnu --profile release
+$ vai params.toml --exec -s loop -- cargo build --target '%{target.*}' --profile '%{profile.*}'
 ```
 
 ```text
-vai <CONFIG> [--format toml|json] [--check | --exec[=PROGRAM] [-n]] [-- EXTRA...]
+vai <CONFIG> [--format toml|json] [--check | --exec [-n]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 Run `vai --help` for the options.
 
+## Placeholders
+
+A placeholder is `%{pattern}`. The pattern is dotted segments, and each segment is a glob over the keys of an object:
+
+| Segment | Matches |
+|---|---|
+| `name` | the key `name` |
+| `*` | any key, or every element of an array |
+| `?` | one character |
+| `[abc]`, `[a-z]`, `[!abc]` | one character in, or not in, the set |
+| `{gnu,musl}` | either alternative; alternatives nest and stay inside one segment |
+| `**` | zero or more levels of the document; it must be followed by another segment |
+| `\.` `\*` `\?` `\[` `\{` `\}` `\,` `\\` | the character itself |
+
+`%{builds.*.target}` reads `target` inside each child of `builds`. `%{builds.{gnu,musl}.target}` reads two named children. `%{**.target}` reads every `target` at any depth. A pattern can hold several wildcards, and a match must end on a string, number, or boolean.
+
+`%%{` is a literal `%{`. Everything else outside a placeholder, braces and backslashes included, is literal, so JSON arguments need no escaping.
+
 ## Features
 
-- Top-level keys: `command`, `opts`, `args`, and `style`. Unknown keys are errors.
-- Output order: `command`, `opts` in file order, EXTRA arguments, `--`, `args`.
-- A one-character option key becomes `-k`; a longer key becomes `--key`.
-- Strings and numbers emit a flag and value; booleans, lists, and styled options
-  follow the `bool`, `list`, and `assign` styles.
-- A styled option such as `output = { value = "out.txt", assign = "equals" }`
-  overrides the file's `[style]` for that option, and also accepts `flag`.
-- `list`: `"repeat"`, `"spread"`, or `{ join = "," }`. `bool`: `"flag"`,
-  `"negate"`, or `"value"`. `assign`: `"space"` or `"equals"`.
-- Programs are spawned directly, without a shell. Printed output is shell-quoted.
-- `-` reads standard input; `--format` is required for it and for paths without a
-  `.toml` or `.json` extension.
+- The file is data. Each template word stays one argument.
+- A pattern that matches once is repeated on every command. The same pattern twice is one axis.
+- One varying placeholder needs no flag and produces one command per match, in file order. Two or more require `-s loop` or `-s matrix`.
+- `loop` pairs placeholders by what their wildcard segments matched: the same keys, or the same array indices. `%{out.lib-*}` and `%{out.bin-*}` do not pair, because `lib-a` and `bin-a` are different keys. The first placeholder sets the row order.
+- `matrix` crosses the value lists in template order; the last placeholder varies fastest. It ignores keys.
+- The first template word is the program. The first `--` ends vai's options; a later `--` is an ordinary template word.
+- Programs are spawned directly, without a shell, in template order. `--exec` stops at the first nonzero status. Printed output is shell-quoted, one line per command. `-n` prints the commands `--exec` would run.
+- `-` reads standard input. `--format` is required for standard input and for paths without a `.toml` or `.json` extension.
 
 ## Caveats
 
-- Numbers are parsed and then printed, so `version = 1.10` becomes `1.1`. Quote
-  values whose spelling matters.
-- In TOML, `command` and `args` must come before the first table header.
-- If the last option that emits anything is a `spread`, nonempty `args` need
-  `style.separator`, and the first EXTRA argument must start with `-`.
-- Printed output contains every value in the file. Keep secrets out of it.
+- Numbers are parsed and then printed, so `version = 1.10` becomes `1.1`. Quote values whose spelling matters.
+- Only a segment that is exactly `*` or `**` applies to an array, and it addresses elements by position. `%{items.0}` is an error.
+- Before the first `**`, a missing key, a wrong kind of value, or an empty object or array is an error, so `%{items.*.name}` fails if one item lacks `name`. After a `**` these are ordinary non-matches, and the pattern fails only when nothing matches. Null or a container at the end of a match is always an error.
+- `matrix` fails when the number of commands does not fit in a `usize` or in memory, instead of wrapping or yielding none.
+- Quoting is the caller's job. `*`, `?`, `[`, and `{a,b}` also mean something to the invoking shell, so single-quote a placeholder that contains them. Under zsh an unquoted `%{target.*}` stops with `no matches found`.
+- Printed output contains every selected value. Keep secrets out of it.
 
 ## License
 

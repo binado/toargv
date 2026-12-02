@@ -18,53 +18,54 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 
 # single test / single file
-cargo test -p vai --test cli prints_the_full_command
-cargo test -p vai --test spec
+cargo test -p vai --test cli prints_one_line_per_command
+cargo test -p vai --test expand
 
 # run the CLI without installing
-cargo run -p vai -- config.toml
+cargo run -p vai -- params.toml -- echo '%{name}'
 ```
 
 ## Architecture
 
 One crate, `crates/vai`, with a library and the CLI binary:
 
-- **`src/spec/`** (`vai::spec`) — the command specification model, its
-  validation, and its expansion into arguments. It does no I/O: keep it free of the
-  filesystem, process, and clap types.
-- **The rest of the library** — config loading and format detection (`load.rs`),
-  building the process (`command.rs`), shell rendering, and the CLI types (`cli.rs`).
-- **`main.rs`** — spawns the process and maps its exit status.
+- **`pattern`** — the glob language of one placeholder body and `Pattern::parse`.
+  It stays free of `Value`, the filesystem, and clap.
+- **`template`** — finding `%{...}` in words and interning equal patterns into
+  slots. It stays free of `Value`, the filesystem, and clap.
+- **`lookup`** — one `Pattern` against one `Value`, returning matches with their
+  captures. It does not decide how axes combine.
+- **`expand`** — slots, `Strategy`, and `Vec<Cmd>`. It stays free of clap and processes.
+- **`load`** — TOML or JSON into one ordered `serde_json::Value`.
+- **`command`** — `Cmd` and the conversion to `Command`.
+- **`cli`** — clap and `Mode`. It does not walk paths. Its strategy enum maps onto
+  `expand::Strategy`.
+- **`main`** — load once, parse once, expand once, then print or spawn. It does not
+  contain parsing rules.
 
-vai reads one complete document. Merging, overrides, and interpolation are out of
-scope. It works with any generator through standard input and `--format`; do not add
-behavior specific to one tool.
+vai reads one complete document. The file is data: the template selects values from
+it and nothing is executed or interpreted. Merging and overrides are out of scope. It works with any generator through
+standard input and `--format`; do not add behavior specific to one tool.
 
 ### The pipeline
 
 ```text
-text ─▶ Value ─▶ CmdConfig ─(+ program, EXTRA)─▶ Cmd ─▶ std::process::Command
+text ──▶ Value                          load_config
+words ─▶ Template                       Template::parse
+Value + Template + Strategy ─▶ Vec<Cmd> expand
+Cmd ──▶ Command                         TryFrom
 ```
 
-Each conversion has its own error, and a value of each type has passed the checks
-of the stages before it:
+`load_config` runs before the template is parsed. Loading can also fail with `Read`,
+`UnsupportedConfigFormat`, and `MissingFormat`. Each conversion has its own error:
 
 | Stage | Conversion | Error |
 |---|---|---|
 | Syntax | text → `Value` (`load_config`) | `ParseConfig` |
-| Schema | `Value` → `CmdConfig` (`CmdConfig::from_value`) | `SchemaError` |
-| Expansion | `CmdConfig` + EXTRA → `Expansion` (`CmdConfig::expand`) | `SemanticError` |
-| Invocation | `Invocation` → `Cmd` (`TryFrom`) | `Error::Semantic`, `CommandConflict` |
+| Template | words → `Template` (`Template::parse`; a body goes through `Pattern::parse`) | `TemplateError` |
+| Lookup | one `Pattern` against one `Value` | `LookupError` |
+| Combine | slots and `Strategy` → `Vec<Cmd>` (`expand`) | `ExpandError` |
 | Process | `Cmd` → `Command` (`TryFrom`) | `MissingCommand` |
-
-`CmdConfig` is the file as written; `Cmd` is a complete command, an optional program
-and its arguments. An `Invocation` is a `CmdConfig` with what the command line adds:
-EXTRA and the program from `--exec=PROGRAM`.
-
-Put a check in the schema stage if it concerns only the shape of the document:
-types, required keys, and unknown keys. Checks on what a value means belong in
-`expand`. The whole schema is checked before any semantic rule. Checks on what the
-command line adds, such as program conflicts, belong in the `Invocation` conversion.
 
 Everything downstream of loading operates on `serde_json::Value`, including TOML
 input: `load.rs` converts TOML into JSON values (datetimes become strings,
@@ -72,64 +73,78 @@ non-finite floats are errors). Format comes from `--format`, else the
 case-sensitive `.toml`/`.json` extension. Standard input (`-`) and extensionless
 paths require `--format`.
 
-Options are emitted in file order. The crate therefore enables `preserve_order` on
-`serde_json` and `toml`. Tests use non-alphabetical keys to catch its loss.
+Object keys are visited in file order. The crate therefore enables `preserve_order`
+on `serde_json` and `toml`. Tests use non-alphabetical keys to catch its loss.
 
 ### The command model
 
-`CmdConfig::from_value` reads the document without interpreting it. `expand` then
-validates the whole document and expands every option, so a successful `Expansion`
-is complete. Nothing is cached between calls, since EXTRA can change the result.
+A template word is one argument on every command. Expansion changes how many
+commands exist, never how many arguments a command has. A placeholder opens at `%{`
+and closes at the matching `}`: the scan counts braces so alternation nests, skips
+`\x`, and skips `[...]` classes. `%%{` is a literal `%{`. A lone `{`, `}` or `%`
+outside a placeholder is literal, and backslash is not special there. Parsing does not
+look at the document. Parse errors carry the argument index and byte offset; an
+unclosed placeholder reports the opener, and a bad pattern reports the offset inside
+the body shifted to the word.
 
-- `spec/config.rs`: the schema, `CmdConfig`. Structure only. `Table` requires a
-  table for the root and `style`, because derived structs also accept arrays.
-  `#[serde(untagged, expecting = "...")]` is used only for leaf enums (`Scalar`)
-  that have no nested containers; container enums (`Opt`, `Leaf`) use
-  hand-written visitors so nested errors and `serde_path_to_error` paths are
-  preserved without exposing serde internals.
-- `spec/expansion.rs`: `expand`, in order: `command`, file style, options in file
-  order, `args`, the spread rules, then the output.
-- `spec/expand.rs`: validation of one option and its expansion into a group of
-  arguments. An option that emits nothing is validated all the same.
-- `spec/style.rs`: style types, their validation, and the `Flag` validator shared by
-  derived and overridden flags.
-- `spec/error.rs`: the schema and semantic errors.
-- `spec/path.rs`: configuration paths for errors.
-- `command.rs`: `Invocation`, `Cmd`, and the conversion to `Command`.
+A body is segments separated by unescaped `.`. A segment is literal text, `*`, `?`,
+a `[abc]`/`[a-z]`/`[!a]` class, `{x,y}` alternation of piece sequences, and `\c`
+escapes. A segment that is exactly `**` spans zero or more levels; it is never
+trailing and never adjacent to another `**`. An unescaped `.` inside an alternation
+is a parse error, so alternatives stay within one segment.
 
-Output order is `command`, `opts`, EXTRA, optional `--`, `args`. Unknown keys are
-errors at every fixed-schema level. Null means unset for top-level keys, style
-keys, and style overrides. An option or `value` that is null emits nothing. A styled
-option must have a `value` key, and arrays cannot contain null.
+Only a segment that is exactly `*` or `**` applies to an array, and it matches
+elements by index. Every other segment, including a numeric literal, applies only to
+objects. A literal-only segment is a direct `get`; other segments walk children in
+file order. A match must end on a string, number, or bool; null or a container is an
+error. Before the first `**` a missing key, a wrong container, or an empty collection
+is an immediate error. After it these are non-matches, and a pattern that matched
+nothing reports the deepest failure as `NoMatch`. Matches are deduplicated by node, so
+overlapping `**` placements never repeat a value.
 
-Errors are structured and carry the configuration path (`opts.versions[1]`).
-Preserve those diagnostics when adding keys.
+Each match carries captures, one per non-literal segment: the key or index it
+matched, or for `**` the list of segments it spanned. A single match is a constant,
+not a varying axis. Equal patterns are interned into one slot, so the same pattern
+used twice is one axis; two different patterns are two axes even when their keys
+coincide.
 
-**Adding a style key means touching these places:** `spec/style.rs`,
-`spec/config.rs` (a per-option override is a field of `Styled`), `spec/expand.rs`,
-the integration tests, and the README tables. A file-wide value that needs
-validation is also checked in `spec/expansion.rs`. Keep model fields private and
-matches exhaustive.
+Zero or one varying axis needs no strategy: one axis produces one command per
+match, and loop and matrix agree. Passing a strategy in that case does not change
+the result. Two or more varying axes require `Strategy`. `Loop` pairs axes whose
+capture lists are equal, with row order from the first axis; any difference,
+including an object axis against an array axis, is one `LoopMismatch`. `Matrix`
+crosses the value lists in template order, last axis varying fastest, and ignores
+captures. The product of the axis lengths is checked, and reserving the rows can
+fail; both are `MatrixTooLarge`.
+
+`Cmd` splits each argv into a program and its arguments, so a wildcard in the first
+word changes the program per command. An empty template is one command with no
+program: print emits one blank line, `--check` succeeds, and `--exec` and `-n` fail.
+
+Lookup errors carry the pattern and a `Location` (`builds.gnu.target`,
+`builds[0].target`) that formats lazily; the document root is an empty location.
+Keep the fields of `Template`, `Pattern`, and `Cmd` private, and keep matches inside
+the crate exhaustive. Public error types are `#[non_exhaustive]`.
 
 ### The CLI surface
 
 One flat command, no subcommands (`cli.rs`):
 
 ```text
-vai <CONFIG> [--format toml|json] [--check | --exec[=PROGRAM] [-n]] [-- EXTRA...]
+vai <CONFIG> [--format toml|json] [--check | --exec [-n]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
-`--` separates EXTRA, which is passed through unchanged; clap must not consume flags
-after it. `--exec` takes its program only with `=`, so a bare `--exec` cannot consume
-CONFIG.
+`last = true` is the clap boundary. The first `--` ends vai's options. A later `--`
+is an ordinary template word. Placeholders are not parsed by a clap value parser:
+value parsers run per word, before the file is loaded and before the other words
+exist. `-s` is expansion input, not a mode.
 
-All modes load once and build one `Cmd`, then use `Cli::mode`:
+All modes load once and expand once, then use `Cli::mode`:
 
-- default prints the full command, or only the arguments without `command`;
-- `--check` expands silently;
-- `--exec` spawns the file's `command`, which must be set;
-- `--exec=PROGRAM` spawns the program, and conflicts with `command`;
-- `-n` prints what `--exec` would spawn, and fails when it has nothing to spawn.
+- default prints one shell-quoted line per command;
+- `--check` expands and discards the result;
+- `--exec` spawns in order and stops at the first nonzero status;
+- `-n` prints what `--exec` would spawn, and fails when a command has no program.
 
 Do not re-read raw CLI booleans in `main.rs`; resolve combinations in `Cli::mode`.
 clap waives `requires` when the required flag conflicts with a present one, so any
@@ -147,17 +162,18 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
   containing NUL.
 
 `--exec` runs the `Command` that `-n` prints (`render_command`), so the two cannot
-drift apart. Default printing may have no program to build one for, so it renders
-`Cmd::argv`.
+drift apart. Default printing renders `Cmd::argv`, including a blank line when the
+template is empty. Render every line before writing any, so a later unquotable
+argument leaves stdout empty.
 
 ## Testing conventions
 
 Tests are integration tests under `tests/`, not `#[cfg(test)]` modules in `src/`.
-Pure tests cover validation and expansion through public APIs and assert error paths.
-CLI tests spawn the real binary with `env!(\"CARGO_BIN_EXE_vai\")` and tempfile configs, covering
-argv boundaries, output, errors, exit statuses, and clap separation.
+Pure tests cover parsing, lookup, and expansion through public APIs and assert error
+paths. CLI tests spawn the real binary with `env!("CARGO_BIN_EXE_vai")` and tempfile
+configs, covering argv boundaries, output, errors, exit statuses, and clap separation.
 
 ## Documentation
 
-`README.md` is the user-facing file format and CLI specification. Any schema, style,
-type, argv-boundary, or execution behavior change requires a matching README update.
+`README.md` is the user-facing file format and CLI specification. Any placeholder,
+strategy, argv-boundary, or execution behavior change requires a matching README update.

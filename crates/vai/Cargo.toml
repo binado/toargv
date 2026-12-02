@@ -1,6 +1,6 @@
 [package]
 name = "vai"
-description = "Turn TOML and JSON files into command lines"
+description = "Expand glob placeholders over TOML and JSON files into command lines"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,10 +13,7 @@ categories = ["command-line-utilities", "config"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
-indexmap = { version = "2", features = ["serde"] }
-serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
-serde_path_to_error = "0.1"
 shlex = "2.0"
 thiserror = "2.0"
 toml = { version = "1.0", features = ["preserve_order"] }
