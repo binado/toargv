@@ -49,7 +49,7 @@ $ vai params.toml --json -- cargo build --target '%{target.*}'
 
 ## Placeholders
 
-A placeholder is `%{pattern}`. The pattern is dotted segments, and each segment is a glob over the keys of an object:
+`%{pattern}` and `%{v:pattern}` both select values. A pattern consists of dotted segments that match object keys and, for some segments, array elements.
 
 | Segment | Matches |
 |---|---|
@@ -62,6 +62,10 @@ A placeholder is `%{pattern}`. The pattern is dotted segments, and each segment 
 | `\.` `\*` `\?` `\[` `\{` `\}` `\,` `\\` | the character itself |
 
 `%{builds.*.target}` reads `target` inside each child of `builds`. `%{builds.{gnu,musl}.target}` reads two named children. `%{**.target}` reads every `target` at any depth. A pattern can hold several wildcards, and a match must end on a string, number, or boolean.
+
+`%{k:pattern}` renders the object key or zero-based decimal array index matched by the pattern's one non-literal segment. The pattern must have exactly one such segment and cannot contain `**`. It must still end on a string, number, or boolean. For example, `echo '%{k:builds.*.target}' '%{v:builds.*.target}'` pairs each child key with its target value. Both placeholders share the same expansion axis.
+
+The `k:` and `v:` prefixes are reserved at the start of a placeholder. Escape the colon to select a literal key starting with either prefix, as in `%{k\:name}` or `%{v\:name}`.
 
 `%{hello.*}` matches every element of an array, so each element becomes its own command:
 
@@ -80,10 +84,10 @@ echo 'Hello,' Brazil
 ## Features
 
 - The file is data. Each template word stays one argument.
-- A pattern that matches once is repeated on every command. The same pattern twice is one axis.
-- One varying placeholder needs no flag and produces one command per match, in file order. Two or more require `-s loop` or `-s matrix`.
+- A pattern that matches once is repeated on every command. All placeholders with the same pattern share one axis.
+- One varying axis needs no flag and produces one command per match, in file order. Two or more require `-s loop` or `-s matrix`.
 - `loop` pairs placeholders by what their wildcard segments matched: the same keys, or the same array indices. `%{out.lib-*}` and `%{out.bin-*}` do not pair, because `lib-a` and `bin-a` are different keys. The first placeholder sets the row order.
-- `matrix` crosses the value lists in template order; the last placeholder varies fastest. It ignores keys.
+- `matrix` crosses the axes in template order. The last axis varies fastest, and matches are combined regardless of their captured keys or indices.
 - The first template word is the program. The first `--` ends vai's options; a later `--` is an ordinary template word.
 - Programs are spawned directly, without a shell, in template order. Printed output is shell-quoted, one line per command. `-n` prints the commands `--exec` would run.
 - `--exec` prints each command to standard error, in the same form as `-n`, before running it. It stops at the first nonzero status and exits with it. `--keep-going` runs every command, including after one that cannot be spawned, and then exits with the status of the first one that failed (1 for a spawn failure).

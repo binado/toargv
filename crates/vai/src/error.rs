@@ -107,6 +107,9 @@ pub enum TemplateErrorKind {
     /// The placeholder body is not a valid pattern.
     #[error("{0}")]
     Pattern(PatternErrorKind),
+    /// A key selector requires exactly one capture of a key or index.
+    #[error("key selector requires exactly one non-literal segment and cannot use `**`")]
+    InvalidKeyPattern,
 }
 
 /// A placeholder does not select a string, number, or boolean.

@@ -7,7 +7,7 @@ use std::fmt;
 
 use thiserror::Error;
 
-/// A parsed placeholder body: dotted segments that match keys of a document.
+/// A parsed pattern: dotted segments that match keys of a document.
 ///
 /// Segments are separated by `.`. Inside a segment:
 ///
@@ -97,7 +97,8 @@ pub enum PatternErrorKind {
 }
 
 impl Pattern {
-    /// Parses the body of a placeholder.
+    /// Parses a standalone pattern. Placeholder selectors are parsed by
+    /// [`crate::Template::parse`].
     ///
     /// # Errors
     ///

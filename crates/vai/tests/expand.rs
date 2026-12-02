@@ -726,3 +726,64 @@ fn a_globstar_keeps_file_order_when_a_nested_match_comes_first() {
         lines(&[&["first"], &["second"]])
     );
 }
+
+#[test]
+fn key_and_value_selectors_share_an_axis_in_file_order() {
+    let value = json!({
+        "builds": {"musl": {"target": "arm"}, "gnu": {"target": "x86"}},
+        "profiles": {"gnu": "dev", "musl": "release"}
+    });
+    let builds = [
+        "%{k:builds.*.target}=%{v:builds.*.target}",
+        "%{builds.*.target}",
+    ];
+    assert_eq!(
+        commands(value.clone(), &builds),
+        lines(&[&["musl=arm", "arm"], &["gnu=x86", "x86"]])
+    );
+
+    let words = [builds[0], builds[1], "%{profiles.*}"];
+    assert_eq!(
+        argv(value.clone(), &words, Some(Strategy::Loop)).unwrap(),
+        lines(&[&["musl=arm", "arm", "release"], &["gnu=x86", "x86", "dev"]])
+    );
+    assert_eq!(
+        argv(value, &words, Some(Strategy::Matrix)).unwrap(),
+        lines(&[
+            &["musl=arm", "arm", "dev"],
+            &["musl=arm", "arm", "release"],
+            &["gnu=x86", "x86", "dev"],
+            &["gnu=x86", "x86", "release"],
+        ])
+    );
+}
+
+#[test]
+fn key_selectors_render_array_indices_and_constant_object_keys() {
+    assert_eq!(
+        commands(
+            json!({"items": ["apple", "pear"], "labels": {"only": true}}),
+            &["%{k:items.*}:%{items.*}", "%{k:labels.{only,other}}"]
+        ),
+        lines(&[&["0:apple", "only"], &["1:pear", "only"]])
+    );
+}
+
+#[test]
+fn escaped_prefixes_are_literal_keys() {
+    assert_eq!(
+        commands(
+            json!({"k:name": "key", "v:name": "value", "name": "plain"}),
+            &[r"%{k\:name}", r"%{v\:name}", "%{v:name}"]
+        ),
+        lines(&[&["key", "value", "plain"]])
+    );
+}
+
+#[test]
+fn key_selectors_require_scalar_terminal_values() {
+    assert_eq!(
+        lookup_error(json!({"items": {"a": {}}}), &["%{k:items.*}"]).kind,
+        LookupErrorKind::NotScalar
+    );
+}

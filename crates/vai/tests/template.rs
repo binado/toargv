@@ -89,3 +89,30 @@ fn an_error_after_an_earlier_placeholder_or_escape_keeps_its_offset() {
 fn an_empty_word_list_is_an_empty_template() {
     assert!(Template::parse(Vec::<String>::new()).is_ok());
 }
+
+#[test]
+fn key_selectors_require_exactly_one_non_globstar_capture() {
+    for word in ["é%{k:name}", "é%{k:*.?}", "é%{k:**.name}"] {
+        assert_eq!(
+            parse_error(&["echo", word]),
+            (1, 6, TemplateErrorKind::InvalidKeyPattern),
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn pattern_error_offsets_include_selector_prefixes() {
+    assert_eq!(
+        parse_error(&["echo", "é%{v:é[]}"]),
+        pattern(1, 8, PatternErrorKind::EmptyClass)
+    );
+    assert_eq!(
+        parse_error(&["%{k:}"]),
+        pattern(0, 4, PatternErrorKind::EmptyPattern)
+    );
+    assert_eq!(
+        parse_error(&["é%{k:*.**}"]),
+        pattern(0, 8, PatternErrorKind::TrailingGlobStar)
+    );
+}
