@@ -1,5 +1,5 @@
 use serde_json::json;
-use vai::error::{ExpandError, LookupError};
+use vai::error::{ExpandError, LookupError, LookupErrorKind};
 use vai::{Error, Strategy, Template, expand};
 
 fn argv(
@@ -43,10 +43,10 @@ fn lookup_error(value: serde_json::Value, words: &[&str]) -> LookupError {
 }
 
 #[test]
-fn literals_and_escaped_braces_stay_one_command() {
+fn literals_and_bare_braces_stay_one_command() {
     assert_eq!(
-        commands(json!({}), &["echo", "say {{hi}}", "a}}b", "{{name}}"]),
-        lines(&[&["echo", "say {hi}", "a}b", "{name}"]])
+        commands(json!({}), &["echo", "say {hi}", "a}b", "{name}", "%%{x}"]),
+        lines(&[&["echo", "say {hi}", "a}b", "{name}", "%{x}"]])
     );
 }
 
@@ -55,7 +55,7 @@ fn scalars_are_repeated_and_rendered_as_text() {
     assert_eq!(
         commands(
             json!({"version": 1.10, "count": 2, "flag": true, "name": "a b"}),
-            &["{name}", "{version}", "{count}", "{flag}"]
+            &["%{name}", "%{version}", "%{count}", "%{flag}"]
         ),
         lines(&[&["a b", "1.1", "2", "true"]])
     );
@@ -70,13 +70,13 @@ fn a_single_match_is_repeated_across_the_varying_axis() {
 
     let expected = lines(&[&["wasm", "dev"], &["gnu", "dev"]]);
     assert_eq!(
-        commands(value.clone(), &["{target.*}", "{profile.*}"]),
+        commands(value.clone(), &["%{target.*}", "%{profile.*}"]),
         expected
     );
     assert_eq!(
         argv(
             value.clone(),
-            &["{target.*}", "{profile.*}"],
+            &["%{target.*}", "%{profile.*}"],
             Some(Strategy::Loop)
         )
         .unwrap(),
@@ -85,7 +85,7 @@ fn a_single_match_is_repeated_across_the_varying_axis() {
     assert_eq!(
         argv(
             value,
-            &["{target.*}", "{profile.*}"],
+            &["%{target.*}", "%{profile.*}"],
             Some(Strategy::Matrix)
         )
         .unwrap(),
@@ -98,7 +98,7 @@ fn two_single_matches_are_constants() {
     assert_eq!(
         commands(
             json!({"target": {"only": "wasm"}, "profile": {"only": "dev"}}),
-            &["{target.*}", "{profile.*}"]
+            &["%{target.*}", "%{profile.*}"]
         ),
         lines(&[&["wasm", "dev"]])
     );
@@ -107,7 +107,7 @@ fn two_single_matches_are_constants() {
 #[test]
 fn one_axis_follows_file_order_and_strategies_agree() {
     let value = json!({"target": {"zz": "wasm", "aa": "gnu"}});
-    let words = &["cargo", "build", "--target", "{target.*}"];
+    let words = &["cargo", "build", "--target", "%{target.*}"];
     let expected = lines(&[
         &["cargo", "build", "--target", "wasm"],
         &["cargo", "build", "--target", "gnu"],
@@ -130,11 +130,16 @@ fn the_same_path_twice_is_one_axis() {
     let expected = lines(&[&["wasm", "wasm"], &["gnu", "gnu"]]);
 
     assert_eq!(
-        commands(value.clone(), &["{target.*}", "{target.*}"]),
+        commands(value.clone(), &["%{target.*}", "%{target.*}"]),
         expected
     );
     assert_eq!(
-        argv(value, &["{target.*}", "{target.*}"], Some(Strategy::Matrix)).unwrap(),
+        argv(
+            value,
+            &["%{target.*}", "%{target.*}"],
+            Some(Strategy::Matrix)
+        )
+        .unwrap(),
         expected
     );
 }
@@ -144,7 +149,7 @@ fn a_prefixed_placeholder_stays_one_argument() {
     assert_eq!(
         commands(
             json!({"target": {"zz": "wasm", "aa": "gnu"}}),
-            &["echo", "--target={target.*}"]
+            &["echo", "--target=%{target.*}"]
         ),
         lines(&[&["echo", "--target=wasm"], &["echo", "--target=gnu"]])
     );
@@ -154,7 +159,7 @@ fn a_prefixed_placeholder_stays_one_argument() {
 fn a_star_can_change_the_program() {
     let commands = expand(
         &json!({"cmd": {"zz": "echo", "aa": "printf"}}),
-        &Template::parse(["{cmd.*}", "run"]).unwrap(),
+        &Template::parse(["%{cmd.*}", "run"]).unwrap(),
         None,
     )
     .unwrap();
@@ -179,7 +184,7 @@ fn an_empty_template_has_no_program() {
     assert_eq!(command.argv(), Vec::<String>::new());
     assert!(matches!(
         std::process::Command::try_from(command),
-        Err(Error::MissingCommand)
+        Err(vai::error::MissingCommand)
     ));
 }
 
@@ -193,7 +198,7 @@ fn nested_stars_read_the_terminal_scalar_and_ignore_unused_keys() {
                     "aa": {"target": "gnu"}
                 }
             }),
-            &["{builds.*.target}"]
+            &["%{builds.*.target}"]
         ),
         lines(&[&["wasm"], &["gnu"]])
     );
@@ -202,7 +207,7 @@ fn nested_stars_read_the_terminal_scalar_and_ignore_unused_keys() {
 #[test]
 fn arrays_expand_by_index() {
     assert_eq!(
-        commands(json!({"flags": [true, false]}), &["{flags.*}"]),
+        commands(json!({"flags": [true, false]}), &["%{flags.*}"]),
         lines(&[&["true"], &["false"]])
     );
 }
@@ -215,7 +220,12 @@ fn loop_pairs_objects_by_key_in_first_axis_order() {
     });
 
     assert_eq!(
-        argv(value, &["{target.*}", "{profile.*}"], Some(Strategy::Loop)).unwrap(),
+        argv(
+            value,
+            &["%{target.*}", "%{profile.*}"],
+            Some(Strategy::Loop)
+        )
+        .unwrap(),
         lines(&[&["wasm", "dev"], &["gnu", "release"]])
     );
 }
@@ -232,7 +242,7 @@ fn loop_pairs_nested_fields_of_one_object_by_key() {
     assert_eq!(
         argv(
             value,
-            &["{builds.*.target}", "{builds.*.profile}"],
+            &["%{builds.*.target}", "%{builds.*.profile}"],
             Some(Strategy::Loop)
         )
         .unwrap(),
@@ -245,7 +255,7 @@ fn loop_pairs_arrays_by_index() {
     assert_eq!(
         argv(
             json!({"target": ["a", "b"], "profile": ["b", "a"]}),
-            &["{target.*}", "{profile.*}"],
+            &["%{target.*}", "%{profile.*}"],
             Some(Strategy::Loop)
         )
         .unwrap(),
@@ -262,7 +272,7 @@ fn matrix_crosses_in_template_order_with_the_last_axis_fastest() {
                 "b": ["b1", "b2"],
                 "c": ["c1", "c2"]
             }),
-            &["{a.*}", "{b.*}", "{c.*}"],
+            &["%{a.*}", "%{b.*}", "%{c.*}"],
             Some(Strategy::Matrix)
         )
         .unwrap(),
@@ -280,30 +290,6 @@ fn matrix_crosses_in_template_order_with_the_last_axis_fastest() {
 }
 
 #[test]
-fn matrix_rejects_a_product_that_does_not_fit() {
-    let width = usize::BITS as usize;
-    let mut object = serde_json::Map::new();
-    let mut words = Vec::with_capacity(width);
-    let mut paths = Vec::with_capacity(width);
-    for index in 0..width {
-        let key = format!("k{index}");
-        paths.push(format!("{key}.*"));
-        words.push(format!("{{{key}.*}}"));
-        object.insert(key, json!(["x", "y"]));
-    }
-    let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
-
-    assert_eq!(
-        expand_error(
-            serde_json::Value::Object(object),
-            &word_refs,
-            Some(Strategy::Matrix)
-        ),
-        ExpandError::MatrixTooLarge { paths }
-    );
-}
-
-#[test]
 fn matrix_ignores_keys_and_can_mix_objects_with_arrays() {
     assert_eq!(
         argv(
@@ -311,7 +297,7 @@ fn matrix_ignores_keys_and_can_mix_objects_with_arrays() {
                 "target": {"zz": "wasm", "aa": "gnu"},
                 "profile": ["dev", "release"]
             }),
-            &["{target.*}-{profile.*}"],
+            &["%{target.*}-%{profile.*}"],
             Some(Strategy::Matrix)
         )
         .unwrap(),
@@ -324,6 +310,18 @@ fn matrix_ignores_keys_and_can_mix_objects_with_arrays() {
     );
 }
 
+fn loc(error: &LookupError) -> String {
+    error.location.to_string()
+}
+
+fn many(count: usize) -> serde_json::Value {
+    let mut object = serde_json::Map::new();
+    for index in 0..count {
+        object.insert(format!("k{index}"), json!("x"));
+    }
+    serde_json::Value::Object(object)
+}
+
 #[test]
 fn two_varying_axes_require_a_strategy() {
     let value = json!({
@@ -332,60 +330,58 @@ fn two_varying_axes_require_a_strategy() {
     });
 
     assert_eq!(
-        expand_error(value, &["{target.*}", "{profile.*}"], None),
+        expand_error(value, &["%{target.*}", "%{profile.*}"], None),
         ExpandError::StrategyRequired {
-            paths: vec!["target.*".to_owned(), "profile.*".to_owned()],
+            patterns: vec!["target.*".to_owned(), "profile.*".to_owned()],
         }
     );
 }
 
 #[test]
-fn loop_rejects_different_key_sets() {
+fn loop_rejects_axes_that_capture_different_keys() {
     let mismatched = json!({
         "target": {"zz": "wasm", "aa": "gnu"},
         "profile": {"zz": "dev", "bb": "release"}
     });
+    let expected = ExpandError::LoopMismatch {
+        first: "target.*".to_owned(),
+        other: "profile.*".to_owned(),
+    };
     assert_eq!(
         expand_error(
             mismatched,
-            &["{target.*}", "{profile.*}"],
+            &["%{target.*}", "%{profile.*}"],
             Some(Strategy::Loop)
         ),
-        ExpandError::LoopKeys {
-            first: "target.*".to_owned(),
-            other: "profile.*".to_owned(),
-        }
+        expected
     );
 
     let longer = json!({
         "target": {"zz": "wasm", "aa": "gnu"},
         "profile": {"zz": "dev", "aa": "release", "mm": "extra"}
     });
-    assert!(matches!(
-        expand_error(longer, &["{target.*}", "{profile.*}"], Some(Strategy::Loop)),
-        ExpandError::LoopKeys { .. }
-    ));
-}
-
-#[test]
-fn loop_rejects_different_array_lengths() {
     assert_eq!(
         expand_error(
-            json!({"target": ["wasm", "gnu"], "profile": ["dev", "release", "extra"]}),
-            &["{target.*}", "{profile.*}"],
+            longer,
+            &["%{target.*}", "%{profile.*}"],
             Some(Strategy::Loop)
         ),
-        ExpandError::LoopLength {
-            first: "target.*".to_owned(),
-            other: "profile.*".to_owned(),
-            first_len: 2,
-            other_len: 3,
-        }
+        expected
+    );
+
+    let arrays = json!({"target": ["wasm", "gnu"], "profile": ["dev", "release", "extra"]});
+    assert_eq!(
+        expand_error(
+            arrays,
+            &["%{target.*}", "%{profile.*}"],
+            Some(Strategy::Loop)
+        ),
+        expected
     );
 }
 
 #[test]
-fn loop_rejects_mixing_an_object_with_an_array() {
+fn loop_rejects_mixing_an_object_with_an_array_in_either_order() {
     let value = json!({
         "target": {"zz": "wasm", "aa": "gnu"},
         "profile": ["dev", "release"]
@@ -394,109 +390,330 @@ fn loop_rejects_mixing_an_object_with_an_array() {
     assert_eq!(
         expand_error(
             value.clone(),
-            &["{target.*}", "{profile.*}"],
+            &["%{target.*}", "%{profile.*}"],
             Some(Strategy::Loop)
         ),
-        ExpandError::LoopKind {
-            object: "target.*".to_owned(),
-            array: "profile.*".to_owned(),
+        ExpandError::LoopMismatch {
+            first: "target.*".to_owned(),
+            other: "profile.*".to_owned(),
         }
     );
     assert_eq!(
-        expand_error(value, &["{profile.*}", "{target.*}"], Some(Strategy::Loop)),
-        ExpandError::LoopKind {
-            object: "target.*".to_owned(),
-            array: "profile.*".to_owned(),
-        }
-    );
-}
-
-#[test]
-fn paths_are_not_trimmed_or_treated_as_indexes() {
-    assert_eq!(
-        lookup_error(json!({"target": {"a": "1"}}), &["{ target.*}"]),
-        LookupError {
-            path: "\" target\"".to_owned(),
-            message: "missing key".to_owned(),
-        }
-    );
-    assert_eq!(
-        lookup_error(json!({"items": ["zero", "one"]}), &["{items.0}"]),
-        LookupError {
-            path: "items".to_owned(),
-            message: "expected an object".to_owned(),
-        }
-    );
-}
-
-#[test]
-fn lookup_errors_name_the_concrete_path() {
-    assert_eq!(
-        lookup_error(json!({}), &["{name}"]),
-        LookupError {
-            path: "name".to_owned(),
-            message: "missing key".to_owned(),
-        }
-    );
-    assert_eq!(
-        lookup_error(json!({"name": null}), &["{name}"]),
-        LookupError {
-            path: "name".to_owned(),
-            message: "expected a string, number, or boolean".to_owned(),
-        }
-    );
-    assert_eq!(
-        lookup_error(json!({"target": {}}), &["{target.*}"]),
-        LookupError {
-            path: "target".to_owned(),
-            message: "expected a non-empty object or array".to_owned(),
-        }
-    );
-    assert_eq!(
-        lookup_error(json!({"target": []}), &["{target.*}"]),
-        LookupError {
-            path: "target".to_owned(),
-            message: "expected a non-empty object or array".to_owned(),
-        }
-    );
-    assert_eq!(
-        lookup_error(json!({"target": "wasm"}), &["{target.*}"]),
-        LookupError {
-            path: "target".to_owned(),
-            message: "expected an object or array".to_owned(),
-        }
-    );
-    assert_eq!(
-        lookup_error(json!("wasm"), &["{*}"]),
-        LookupError {
-            path: String::new(),
-            message: "expected an object or array".to_owned(),
-        }
-    );
-    assert_eq!(
-        lookup_error(
-            json!({"items": [{"name": "ok"}, {"name": null}]}),
-            &["{items.*.name}"]
+        expand_error(
+            value,
+            &["%{profile.*}", "%{target.*}"],
+            Some(Strategy::Loop)
         ),
-        LookupError {
-            path: "items[1].name".to_owned(),
-            message: "expected a string, number, or boolean".to_owned(),
+        ExpandError::LoopMismatch {
+            first: "profile.*".to_owned(),
+            other: "target.*".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn loop_pairs_segment_granular_captures() {
+    let value =
+        json!({"out": {"lib-a": "liba", "bin-a": "bina", "lib-b": "libb", "bin-b": "binb"}});
+
+    assert_eq!(
+        expand_error(
+            value.clone(),
+            &["%{out.lib-*}", "%{out.bin-*}"],
+            Some(Strategy::Loop)
+        ),
+        ExpandError::LoopMismatch {
+            first: "out.lib-*".to_owned(),
+            other: "out.bin-*".to_owned(),
         }
     );
     assert_eq!(
-        lookup_error(json!({"a": "text"}), &["{a.b}"]),
-        LookupError {
-            path: "a".to_owned(),
-            message: "expected an object".to_owned(),
-        }
+        argv(
+            value,
+            &["%{out.lib-*}", "%{out.bin-*}"],
+            Some(Strategy::Matrix)
+        )
+        .unwrap(),
+        lines(&[
+            &["liba", "bina"],
+            &["liba", "binb"],
+            &["libb", "bina"],
+            &["libb", "binb"],
+        ])
     );
-    assert_eq!(commands(json!({"a b": 1}), &["{a b}"]), lines(&[&["1"]]));
+}
+
+#[test]
+fn a_loop_of_three_axes_pairs_by_key() {
+    let value = json!({
+        "a": {"x": "a1", "y": "a2"},
+        "b": {"y": "b2", "x": "b1"},
+        "c": {"x": "c1", "y": "c2"}
+    });
+    assert_eq!(
+        argv(value, &["%{a.*}", "%{b.*}", "%{c.*}"], Some(Strategy::Loop)).unwrap(),
+        lines(&[&["a1", "b1", "c1"], &["a2", "b2", "c2"]])
+    );
+}
+
+#[test]
+fn matrix_rejects_a_product_that_does_not_fit() {
+    let width = usize::BITS as usize;
+    let mut object = serde_json::Map::new();
+    let mut words = Vec::with_capacity(width);
+    let mut patterns = Vec::with_capacity(width);
+    for index in 0..width {
+        let key = format!("k{index}");
+        patterns.push(format!("{key}.*"));
+        words.push(format!("%{{{key}.*}}"));
+        object.insert(key, json!(["x", "y"]));
+    }
+    let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
+
+    assert_eq!(
+        expand_error(
+            serde_json::Value::Object(object),
+            &word_refs,
+            Some(Strategy::Matrix)
+        ),
+        ExpandError::MatrixTooLarge { patterns }
+    );
+}
+
+#[test]
+fn matrix_rejects_a_product_that_fits_usize_but_not_memory() {
+    let mut value = serde_json::Map::new();
+    let mut words = Vec::new();
+    for axis in 0..9 {
+        value.insert(format!("a{axis}"), many(100));
+        words.push(format!("%{{a{axis}.*}}"));
+    }
+    let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
+
+    assert!(matches!(
+        expand_error(
+            serde_json::Value::Object(value),
+            &word_refs,
+            Some(Strategy::Matrix)
+        ),
+        ExpandError::MatrixTooLarge { .. }
+    ));
+}
+
+#[test]
+fn alternation_selects_named_keys_in_file_order() {
+    let value = json!({"builds": {
+        "musl": {"target": "m"}, "msvc": {"target": "v"}, "gnu": {"target": "g"}
+    }});
+    assert_eq!(
+        commands(value, &["%{builds.{gnu,musl}.target}"]),
+        lines(&[&["m"], &["g"]])
+    );
+}
+
+#[test]
+fn wildcards_match_within_one_key() {
+    let value = json!({"k": {"a1": "1", "a2": "2", "b1": "3", "ab": "4"}});
+    assert_eq!(
+        commands(value.clone(), &["%{k.a?}"]),
+        lines(&[&["1"], &["2"], &["4"]])
+    );
+    assert_eq!(
+        commands(value.clone(), &["%{k.[ab]1}"]),
+        lines(&[&["1"], &["3"]])
+    );
+    assert_eq!(commands(value.clone(), &["%{k.[!a]*}"]), lines(&[&["3"]]));
+    assert_eq!(commands(value, &["%{k.[a-b]2}"]), lines(&[&["2"]]));
+}
+
+#[test]
+fn several_stars_in_one_placeholder_walk_every_level() {
+    let value = json!({"a": {"x": {"p": "1", "q": "2"}, "y": {"p": "3"}}});
+    assert_eq!(
+        commands(value, &["%{a.*.*}"]),
+        lines(&[&["1"], &["2"], &["3"]])
+    );
+}
+
+#[test]
+fn a_globstar_spans_levels_and_each_value_appears_once() {
+    let value = json!({
+        "name": "root",
+        "a": {"name": "a", "b": {"name": "ab"}},
+        "c": [{"name": "c0"}]
+    });
+    assert_eq!(
+        commands(value.clone(), &["%{**.name}"]),
+        lines(&[&["root"], &["a"], &["ab"], &["c0"]])
+    );
+
+    let value = json!({"a": {"x": {"y": "once"}}});
+    assert_eq!(commands(value, &["%{**.x.**.y}"]), lines(&[&["once"]]));
+}
+
+#[test]
+fn a_globstar_loops_by_spanned_segments() {
+    let value = json!({
+        "a": {"t": "ta", "p": "pa"},
+        "b": {"n": {"t": "tb", "p": "pb"}}
+    });
+    assert_eq!(
+        argv(value, &["%{**.t}", "%{**.p}"], Some(Strategy::Loop)).unwrap(),
+        lines(&[&["ta", "pa"], &["tb", "pb"]])
+    );
+}
+
+#[test]
+fn a_single_object_or_array_match_is_a_constant() {
+    let value = json!({"one": {"only": "x"}, "arr": ["y"], "many": ["1", "2"]});
+    assert_eq!(
+        commands(value, &["%{one.*}", "%{arr.*}", "%{many.*}"]),
+        lines(&[&["x", "y", "1"], &["x", "y", "2"]])
+    );
+}
+
+#[test]
+fn a_literal_numeric_segment_does_not_index_an_array() {
+    let error = lookup_error(json!({"items": ["zero", "one"]}), &["%{items.0}"]);
+    assert_eq!(error.kind, LookupErrorKind::ExpectedObject);
+    assert_eq!(loc(&error), "items");
+    assert_eq!(error.pattern, "items.0");
+}
+
+#[test]
+fn a_glob_other_than_a_bare_star_does_not_match_arrays() {
+    let error = lookup_error(json!({"items": ["a"]}), &["%{items.?}"]);
+    assert_eq!(error.kind, LookupErrorKind::ExpectedObject);
+}
+
+#[test]
+fn keys_are_not_trimmed_and_may_contain_escaped_dots() {
+    let error = lookup_error(json!({"target": {"a": "1"}}), &["%{ target.*}"]);
+    assert_eq!(error.kind, LookupErrorKind::MissingKey);
+    assert_eq!(loc(&error), "\" target\"");
+
+    assert_eq!(
+        commands(
+            json!({"a.b": {"c": "ok"}, "a": {"b": "no"}}),
+            &["%{a\\.b.c}"]
+        ),
+        lines(&[&["ok"]])
+    );
+    assert_eq!(commands(json!({"a b": 1}), &["%{a b}"]), lines(&[&["1"]]));
+}
+
+#[test]
+fn lookup_errors_name_the_pattern_and_the_concrete_location() {
+    let missing = lookup_error(json!({}), &["%{name}"]);
+    assert_eq!(
+        (missing.kind, loc(&missing), missing.pattern.as_str()),
+        (LookupErrorKind::MissingKey, "name".to_owned(), "name")
+    );
+    assert_eq!(
+        missing.to_string(),
+        "invalid value at `name` for `%{name}`: missing key"
+    );
+
+    for (value, word, kind, at) in [
+        (
+            json!({"name": null}),
+            "%{name}",
+            LookupErrorKind::NotScalar,
+            "name",
+        ),
+        (
+            json!({"name": {"a": 1}}),
+            "%{name}",
+            LookupErrorKind::NotScalar,
+            "name",
+        ),
+        (
+            json!({"t": {}}),
+            "%{t.*}",
+            LookupErrorKind::EmptyCollection,
+            "t",
+        ),
+        (
+            json!({"t": []}),
+            "%{t.*}",
+            LookupErrorKind::EmptyCollection,
+            "t",
+        ),
+        (
+            json!({"t": "w"}),
+            "%{t.*}",
+            LookupErrorKind::ExpectedObjectOrArray,
+            "t",
+        ),
+        (
+            json!("w"),
+            "%{*}",
+            LookupErrorKind::ExpectedObjectOrArray,
+            "",
+        ),
+        (
+            json!({"a": "text"}),
+            "%{a.b}",
+            LookupErrorKind::ExpectedObject,
+            "a",
+        ),
+        (
+            json!({"items": [{"name": "ok"}, {"name": null}]}),
+            "%{items.*.name}",
+            LookupErrorKind::NotScalar,
+            "items[1].name",
+        ),
+        (
+            json!({"items": [{"name": "ok"}, {}]}),
+            "%{items.*.name}",
+            LookupErrorKind::MissingKey,
+            "items[1].name",
+        ),
+    ] {
+        let error = lookup_error(value, &[word]);
+        assert_eq!((error.kind, loc(&error)), (kind, at.to_owned()), "{word}");
+    }
+}
+
+#[test]
+fn before_a_globstar_mismatches_are_errors_and_after_it_they_are_not() {
+    let value = json!({"items": [{"name": "ok"}, {"other": 1}]});
+    let strict = lookup_error(value.clone(), &["%{items.*.name}"]);
+    assert_eq!(strict.kind, LookupErrorKind::MissingKey);
+
+    assert_eq!(commands(value, &["%{items.**.name}"]), lines(&[&["ok"]]));
+}
+
+#[test]
+fn a_pattern_that_matches_nothing_reports_the_deepest_failure() {
+    let error = lookup_error(json!({"a": {"b": {"c": 1}}}), &["%{**.zzz}"]);
+    assert_eq!(error.kind, LookupErrorKind::NoMatch);
+    assert_eq!(loc(&error), "a.b.zzz");
+
+    let error = lookup_error(json!({"out": {"x": "1"}}), &["%{out.lib-*}"]);
+    assert_eq!(error.kind, LookupErrorKind::NoMatch);
+    assert_eq!(loc(&error), "out");
+}
+
+#[test]
+fn a_globstar_that_ends_on_a_container_is_an_error() {
+    let error = lookup_error(json!({"a": {"name": {"x": 1}}}), &["%{**.name}"]);
+    assert_eq!(error.kind, LookupErrorKind::NotScalar);
+    assert_eq!(loc(&error), "a.name");
 }
 
 #[test]
 fn a_root_star_uses_file_order() {
     assert_eq!(
-        commands(json!({"zz": "1", "aa": "2"}), &["{*}"]),
+        commands(json!({"zz": "1", "aa": "2"}), &["%{*}"]),
         lines(&[&["1"], &["2"]])
+    );
+}
+
+#[test]
+fn a_placeholder_ends_at_its_balanced_brace() {
+    assert_eq!(
+        commands(json!({"a": {"b": "1"}}), &["%{a.{b,c}}d}"]),
+        lines(&[&["1d}"]])
     );
 }

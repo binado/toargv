@@ -67,7 +67,7 @@ fn prints_one_line_per_command() {
     let (_directory, config) = fixture(TARGETS);
 
     assert_stdout(
-        vai(&[&config, "--", "cargo", "build", "--target", "{target.*}"]),
+        vai(&[&config, "--", "cargo", "build", "--target", "%{target.*}"]),
         "cargo build --target wasm32\ncargo build --target x86_64\n",
     );
 }
@@ -83,7 +83,7 @@ fn prints_a_blank_line_for_an_empty_template() {
 fn quotes_values_and_keeps_argument_boundaries() {
     let (_directory, config) = fixture("text = \"a b\"\n");
 
-    assert_stdout(vai(&[&config, "--", "echo", "{text}"]), "echo 'a b'\n");
+    assert_stdout(vai(&[&config, "--", "echo", "%{text}"]), "echo 'a b'\n");
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn a_later_double_dash_is_a_template_word() {
 #[test]
 fn loop_and_matrix_are_selected_with_the_strategy_flag() {
     let (_directory, config) = fixture(TARGETS);
-    let words = ["--", "echo", "{target.*}", "{profile.*}"];
+    let words = ["--", "echo", "%{target.*}", "%{profile.*}"];
 
     let mut looped = vec![config.as_str(), "-s", "loop"];
     looped.extend(words);
@@ -126,8 +126,8 @@ fn check_is_silent_and_still_requires_a_strategy() {
             "loop",
             "--",
             "echo",
-            "{target.*}",
-            "{profile.*}",
+            "%{target.*}",
+            "%{profile.*}",
         ]),
         "",
     );
@@ -137,8 +137,8 @@ fn check_is_silent_and_still_requires_a_strategy() {
             "--check",
             "--",
             "echo",
-            "{target.*}",
-            "{profile.*}",
+            "%{target.*}",
+            "%{profile.*}",
         ]),
         1,
         "-s loop",
@@ -150,9 +150,9 @@ fn invalid_templates_report_the_argument_and_offset() {
     let (_directory, config) = fixture("");
 
     assert_failure(
-        vai(&[&config, "--", "echo", "{target*}"]),
+        vai(&[&config, "--", "echo", "%{a..b}"]),
         1,
-        "argument 1 at byte 1",
+        "argument 1 at byte 4",
     );
 }
 
@@ -161,9 +161,9 @@ fn invalid_values_report_the_path() {
     let (_directory, config) = fixture("[target.zz]\nname = 1\n");
 
     for arguments in [
-        vec![config.as_str(), "--", "{target.*}"],
-        vec![config.as_str(), "--check", "--", "{target.*}"],
-        vec![config.as_str(), "--exec", "--", "{target.*}"],
+        vec![config.as_str(), "--", "%{target.*}"],
+        vec![config.as_str(), "--check", "--", "%{target.*}"],
+        vec![config.as_str(), "--exec", "--", "%{target.*}"],
     ] {
         assert_failure(vai(&arguments), 1, "target.zz");
     }
@@ -173,7 +173,7 @@ fn invalid_values_report_the_path() {
 fn an_invalid_file_is_reported_before_a_bad_template() {
     let (_directory, config) = fixture("not toml");
 
-    assert_failure(vai(&[&config, "--", "{"]), 1, "failed to parse");
+    assert_failure(vai(&[&config, "--", "%{"]), 1, "failed to parse");
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn an_unquotable_value_prints_nothing() {
     fs::write(&config, r#"{"text":{"zz":"ok","aa":"a\u0000b"}}"#).unwrap();
 
     assert_failure(
-        vai(&[config.to_str().unwrap(), "--", "echo", "{text.*}"]),
+        vai(&[config.to_str().unwrap(), "--", "echo", "%{text.*}"]),
         1,
         "shell syntax",
     );
@@ -230,7 +230,7 @@ fn exec_preserves_argument_boundaries() {
             r#"printf '<%s>\n' "$@""#,
             "argv",
             "--",
-            "{text}",
+            "%{text}",
             "two words",
             "$HOME",
         ]),
@@ -280,7 +280,7 @@ fn exec_stops_at_the_first_nonzero_status() {
         "--",
         "sh",
         "-c",
-        "{script.*}",
+        "%{script.*}",
     ]);
 
     assert_eq!(output.status.code(), Some(2), "{output:?}");
@@ -302,7 +302,7 @@ fn exec_reports_a_missing_program() {
 #[test]
 fn dry_run_prints_the_exec_commands() {
     let (_directory, config) = fixture(TARGETS);
-    let words = ["--", "echo", "{target.*}"];
+    let words = ["--", "echo", "%{target.*}"];
 
     let mut printed = vec![config.as_str()];
     printed.extend(words);
@@ -323,14 +323,14 @@ fn dry_run_prints_the_exec_commands() {
 fn reads_standard_input() {
     assert_stdout(
         vai_stdin(
-            &["-", "--format", "toml", "--", "echo", "{name}"],
+            &["-", "--format", "toml", "--", "echo", "%{name}"],
             "name = \"a b\"\n",
         ),
         "echo 'a b'\n",
     );
     assert_stdout(
         vai_stdin(
-            &["-", "--format", "json", "--", "echo", "{*}"],
+            &["-", "--format", "json", "--", "echo", "%{*}"],
             r#"{"zz":1,"aa":2}"#,
         ),
         "echo 1\necho 2\n",
@@ -347,7 +347,7 @@ fn extensionless_paths_require_a_format() {
 
     assert_failure(vai(&[path]), 1, "--format");
     assert_stdout(
-        vai(&[path, "--format", "toml", "--", "echo", "{name}"]),
+        vai(&[path, "--format", "toml", "--", "echo", "%{name}"]),
         "echo 'a b'\n",
     );
 }
@@ -364,4 +364,76 @@ fn exec_does_not_consume_the_config() {
     let (_directory, config) = fixture("");
 
     assert_stdout(vai(&["--exec", &config, "--", "echo", "ok"]), "ok\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_runs_when_a_later_placeholder_fails_to_expand() {
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join("ran");
+    let config = directory.path().join("params.toml");
+    fs::write(&config, "script = [\"a\", \"b\"]\n").unwrap();
+    let touch = format!("touch {}", marker.display());
+
+    assert_failure(
+        vai(&[
+            config.to_str().unwrap(),
+            "--exec",
+            "--",
+            "sh",
+            "-c",
+            &touch,
+            "%{script.*}",
+            "%{missing}",
+        ]),
+        1,
+        "missing key",
+    );
+    assert!(!marker.exists());
+}
+
+#[test]
+fn a_strategy_applies_to_exec_and_dry_run() {
+    let (_directory, config) = fixture(
+        "[target]\nzz = \"wasm\"\naa = \"gnu\"\n[profile]\naa = \"release\"\nzz = \"dev\"\n",
+    );
+    let words = ["--", "echo", "%{target.*}", "%{profile.*}"];
+
+    for (flags, expected) in [
+        (
+            &["-s", "loop", "--exec", "-n"][..],
+            "echo wasm dev\necho gnu release\n",
+        ),
+        (
+            &["-s", "matrix", "--exec", "-n"][..],
+            "echo wasm release\necho wasm dev\necho gnu release\necho gnu dev\n",
+        ),
+    ] {
+        let mut arguments = vec![config.as_str()];
+        arguments.extend(flags);
+        arguments.extend(words);
+        assert_stdout(vai(&arguments), expected);
+    }
+}
+
+#[test]
+fn an_escaped_dot_names_a_key_that_contains_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("params.json");
+    fs::write(&config, r#"{"a.b":{"c":"hit"},"a":{"b":"miss"}}"#).unwrap();
+
+    assert_stdout(
+        vai(&[config.to_str().unwrap(), "--", "echo", r"%{a\.b.c}"]),
+        "echo hit\n",
+    );
+}
+
+#[test]
+fn json_arguments_pass_through_without_escaping() {
+    let (_directory, config) = fixture("");
+
+    assert_stdout(
+        vai(&[&config, "--", "echo", r#"{"a":1}"#]),
+        "echo '{\"a\":1}'\n",
+    );
 }

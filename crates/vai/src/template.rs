@@ -2,31 +2,32 @@
 //!
 //! Parsing reads template words and never the parameter file.
 
-use crate::error::TemplateError;
+use crate::error::{TemplateError, TemplateErrorKind};
+use crate::pattern::Pattern;
 
 /// A command shape: one group of parts for each template word.
+///
+/// Equal placeholders in different words share one slot, so they resolve once
+/// and vary together.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Template {
-    arguments: Vec<Vec<Part>>,
+    words: Vec<Vec<Part>>,
+    placeholders: Vec<Pattern>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Part {
     Literal(String),
-    Placeholder(Path),
-}
-
-/// A dotted path. A segment equal to `*` is the star, and there is at most one.
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub(crate) struct Path {
-    segments: Vec<String>,
+    /// An index into [`Template::placeholders`].
+    Slot(usize),
 }
 
 impl Template {
     /// Parses a command template from words that have already been split.
     ///
-    /// Each word stays one argument. `{{` and `}}` are literal braces. A
-    /// `{...}` body is a dotted path whose segments are keys or a single `*`.
+    /// Each word stays one argument. A placeholder is `%{pattern}`; see
+    /// [`Pattern`] for the pattern language. `%%{` is a literal `%{`. Every
+    /// other character outside a placeholder, braces included, is literal.
     ///
     /// # Errors
     ///
@@ -37,122 +38,116 @@ impl Template {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let arguments = words
+        let mut placeholders = Vec::new();
+        let words = words
             .into_iter()
             .enumerate()
-            .map(|(argument, word)| parse_word(argument, word.as_ref()))
+            .map(|(argument, word)| parse_word(argument, word.as_ref(), &mut placeholders))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { arguments })
+        Ok(Self {
+            words,
+            placeholders,
+        })
     }
 
-    pub(crate) fn arguments(&self) -> &[Vec<Part>] {
-        &self.arguments
-    }
-}
-
-impl Path {
-    pub(crate) fn segments(&self) -> &[String] {
-        &self.segments
+    pub(crate) fn words(&self) -> &[Vec<Part>] {
+        &self.words
     }
 
-    /// Index of the `*` segment, if this path has one.
-    pub(crate) fn star(&self) -> Option<usize> {
-        self.segments.iter().position(|segment| segment == "*")
-    }
-
-    pub(crate) fn display(&self) -> String {
-        self.segments.join(".")
+    pub(crate) fn placeholders(&self) -> &[Pattern] {
+        &self.placeholders
     }
 }
 
-fn parse_word(argument: usize, word: &str) -> Result<Vec<Part>, TemplateError> {
+fn parse_word(
+    argument: usize,
+    word: &str,
+    placeholders: &mut Vec<Pattern>,
+) -> Result<Vec<Part>, TemplateError> {
     let mut parts = Vec::new();
     let mut literal = String::new();
-    let mut rest = word;
     let mut index = 0;
-    while !rest.is_empty() {
-        if let Some(stripped) = rest.strip_prefix("{{") {
-            literal.push('{');
-            rest = stripped;
-            index += 2;
-        } else if let Some(stripped) = rest.strip_prefix("}}") {
-            literal.push('}');
-            rest = stripped;
-            index += 2;
-        } else if rest.starts_with('{') {
-            push_literal(&mut parts, &mut literal);
-            let (path, consumed) = parse_placeholder(argument, rest, index)?;
-            parts.push(Part::Placeholder(path));
-            rest = &rest[consumed..];
-            index += consumed;
-        } else if rest.starts_with('}') {
-            return Err(TemplateError::new(argument, index, "unexpected `}`"));
+    while index < word.len() {
+        let rest = &word[index..];
+        if rest.starts_with("%%{") {
+            literal.push_str("%{");
+            index += 3;
+        } else if rest.starts_with("%{") {
+            let body_start = index + 2;
+            let Some(body_len) = body_length(&word[body_start..]) else {
+                return Err(TemplateError {
+                    argument,
+                    offset: index,
+                    kind: TemplateErrorKind::UnclosedPlaceholder,
+                });
+            };
+            let body = &word[body_start..body_start + body_len];
+            let pattern = Pattern::parse(body).map_err(|error| TemplateError {
+                argument,
+                offset: body_start + error.offset,
+                kind: TemplateErrorKind::Pattern(error.kind),
+            })?;
+            if !literal.is_empty() {
+                parts.push(Part::Literal(std::mem::take(&mut literal)));
+            }
+            parts.push(Part::Slot(intern(placeholders, pattern)));
+            index = body_start + body_len + 1;
         } else {
-            let ch = rest.chars().next().expect("rest is not empty");
-            literal.push(ch);
-            let len = ch.len_utf8();
-            rest = &rest[len..];
-            index += len;
+            let c = rest.chars().next().expect("index is inside the word");
+            literal.push(c);
+            index += c.len_utf8();
         }
     }
-    push_literal(&mut parts, &mut literal);
+    if !literal.is_empty() {
+        parts.push(Part::Literal(literal));
+    }
     Ok(parts)
 }
 
-fn parse_placeholder(
-    argument: usize,
-    word: &str,
-    open: usize,
-) -> Result<(Path, usize), TemplateError> {
-    let Some(relative) = word[1..].find('}') else {
-        return Err(TemplateError::new(argument, open, "unclosed placeholder"));
-    };
-    let end = relative + 1;
-    let path = parse_path(argument, open, open + 1, &word[1..end])?;
-    Ok((path, end + 1))
-}
-
-fn parse_path(
-    argument: usize,
-    open: usize,
-    body_start: usize,
-    body: &str,
-) -> Result<Path, TemplateError> {
-    if body.is_empty() {
-        return Err(TemplateError::new(argument, open, "expected a path"));
-    }
-
-    let mut segments = Vec::new();
-    let mut saw_star = false;
-    let mut offset = body_start;
-    for segment in body.split('.') {
-        if segment.is_empty() {
-            return Err(TemplateError::new(argument, offset, "empty path segment"));
-        }
-        if segment == "*" {
-            if saw_star {
-                return Err(TemplateError::new(
-                    argument,
-                    offset,
-                    "a placeholder can contain only one `*`",
-                ));
+/// Length of a placeholder body: the text before the `}` that closes it.
+///
+/// Braces nest for alternation. A backslash skips the next character, and a
+/// `[...]` class may hold braces.
+fn body_length(text: &str) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut chars = text.char_indices();
+    while let Some((index, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next()?;
             }
-            saw_star = true;
-        } else if segment.contains('*') {
-            return Err(TemplateError::new(
-                argument,
-                offset,
-                "a `*` must be its own segment",
-            ));
+            '[' => skip_class(&mut chars)?,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
         }
-        segments.push(segment.to_owned());
-        offset += segment.len() + 1;
     }
-    Ok(Path { segments })
+    None
 }
 
-fn push_literal(parts: &mut Vec<Part>, literal: &mut String) {
-    if !literal.is_empty() {
-        parts.push(Part::Literal(std::mem::take(literal)));
+fn skip_class(chars: &mut std::str::CharIndices<'_>) -> Option<()> {
+    loop {
+        match chars.next()?.1 {
+            '\\' => {
+                chars.next()?;
+            }
+            ']' => return Some(()),
+            _ => {}
+        }
+    }
+}
+
+fn intern(placeholders: &mut Vec<Pattern>, pattern: Pattern) -> usize {
+    match placeholders.iter().position(|known| known == &pattern) {
+        Some(slot) => slot,
+        None => {
+            placeholders.push(pattern);
+            placeholders.len() - 1
+        }
     }
 }

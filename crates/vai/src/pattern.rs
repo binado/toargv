@@ -3,9 +3,6 @@
 //! A pattern is a dotted path whose segments are globs over object keys. It
 //! never looks at a document; the lookup layer matches it against one.
 
-// Removed once `lookup` matches against patterns.
-#![allow(dead_code)]
-
 use std::fmt;
 
 use thiserror::Error;

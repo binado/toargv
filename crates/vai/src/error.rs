@@ -1,10 +1,14 @@
+use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::pattern::PatternErrorKind;
+
 /// A configuration, template, expansion, rendering, or execution failure.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum Error {
     /// A configuration file could not be read.
     #[error("failed to read `{path}`: {source}")]
@@ -35,7 +39,7 @@ pub enum Error {
     #[error(transparent)]
     Template(#[from] TemplateError),
 
-    /// A placeholder path does not resolve to a usable value.
+    /// A placeholder does not resolve to a usable value.
     #[error(transparent)]
     Lookup(#[from] LookupError),
 
@@ -58,123 +62,184 @@ pub enum Error {
     },
 
     /// Process execution was requested and the template names no program.
-    #[error("no command to run: the template is empty")]
-    MissingCommand,
+    #[error(transparent)]
+    MissingCommand(#[from] MissingCommand),
 
     /// An argument cannot be represented as safe shell syntax.
     #[error("argument cannot be represented in shell syntax: {0:?}")]
     Unquotable(String),
 }
 
-/// A template word is not a valid pattern of literals and placeholders.
+/// A template word is not a valid mix of literals and placeholders.
 #[derive(Clone, Debug, Eq, PartialEq, Error)]
-#[error("invalid template argument {argument} at byte {offset}: {message}")]
+#[non_exhaustive]
+#[error("invalid template argument {argument} at byte {offset}: {kind}")]
 pub struct TemplateError {
     /// Index of the template word, starting at zero.
     pub argument: usize,
     /// Byte offset of the invalid span in that word.
     pub offset: usize,
     /// Why the word could not be parsed.
-    pub message: String,
+    pub kind: TemplateErrorKind,
 }
 
-impl TemplateError {
-    pub(crate) fn new(argument: usize, offset: usize, message: impl Into<String>) -> Self {
-        Self {
-            argument,
-            offset,
-            message: message.into(),
-        }
-    }
-}
-
-/// A placeholder path does not select a string, number, or boolean.
+/// Why a template word could not be parsed.
 #[derive(Clone, Debug, Eq, PartialEq, Error)]
-#[error("{}", lookup_message(path, message))]
-pub struct LookupError {
-    /// Configuration path of the rejected value. Empty at the document root.
-    pub path: String,
-    /// Why the value cannot be used.
-    pub message: String,
+#[non_exhaustive]
+pub enum TemplateErrorKind {
+    /// A `%{` with no matching `}`.
+    #[error("unclosed placeholder")]
+    UnclosedPlaceholder,
+    /// The placeholder body is not a valid pattern.
+    #[error("{0}")]
+    Pattern(PatternErrorKind),
 }
 
-impl LookupError {
-    pub(crate) fn new(path: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            path: path.into(),
-            message: message.into(),
+/// A placeholder does not select a string, number, or boolean.
+#[derive(Clone, Debug, Eq, PartialEq, Error)]
+#[non_exhaustive]
+#[error("{}", lookup_message(pattern, location, kind))]
+pub struct LookupError {
+    /// The placeholder pattern, as written.
+    pub pattern: String,
+    /// Where in the document the walk failed.
+    pub location: Location,
+    /// Why the walk failed there.
+    pub kind: LookupErrorKind,
+}
+
+/// Why a pattern does not select scalars.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum LookupErrorKind {
+    /// A key the pattern names is absent.
+    MissingKey,
+    /// The pattern needs an object here.
+    ExpectedObject,
+    /// A `*` segment needs an object or an array here.
+    ExpectedObjectOrArray,
+    /// A wildcard segment met an object or array with no entries.
+    EmptyCollection,
+    /// The pattern ended on null, an object, or an array.
+    NotScalar,
+    /// Nothing in the document matches the pattern.
+    NoMatch,
+}
+
+impl LookupErrorKind {
+    fn describe(self) -> &'static str {
+        match self {
+            Self::MissingKey => "missing key",
+            Self::ExpectedObject => "expected an object",
+            Self::ExpectedObjectOrArray => "expected an object or array",
+            Self::EmptyCollection => "expected a non-empty object or array",
+            Self::NotScalar => "expected a string, number, or boolean",
+            Self::NoMatch => "no match",
         }
     }
 }
 
-fn lookup_message(path: &str, message: &str) -> String {
-    if path.is_empty() {
-        format!("invalid value: {message}")
+/// A position in a configuration document: keys and indices from the root.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Location(pub(crate) Vec<Step>);
+
+/// One step of a [`Location`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Step {
+    Key(String),
+    Index(usize),
+}
+
+impl Location {
+    /// Whether this is the document root.
+    pub fn is_root(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl fmt::Display for Location {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (position, step) in self.0.iter().enumerate() {
+            match step {
+                Step::Key(key) => {
+                    if position > 0 {
+                        f.write_str(".")?;
+                    }
+                    if is_bare(key) {
+                        f.write_str(key)?;
+                    } else {
+                        write!(f, "{key:?}")?;
+                    }
+                }
+                Step::Index(index) => write!(f, "[{index}]")?,
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_bare(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn lookup_message(pattern: &str, location: &Location, kind: &LookupErrorKind) -> String {
+    let kind = kind.describe();
+    if location.is_root() {
+        format!("invalid value for `%{{{pattern}}}`: {kind}")
     } else {
-        format!("invalid value at `{path}`: {message}")
+        format!("invalid value at `{location}` for `%{{{pattern}}}`: {kind}")
     }
 }
 
 /// Varying placeholders could not be combined.
 #[derive(Clone, Debug, Eq, PartialEq, Error)]
+#[non_exhaustive]
 pub enum ExpandError {
     /// Two or more varying placeholders were given no strategy.
-    #[error("{}", strategy_required(paths))]
+    #[error("{}", strategy_required(patterns))]
     StrategyRequired {
-        /// Placeholder paths, in template order.
-        paths: Vec<String>,
+        /// Placeholder patterns, in template order.
+        patterns: Vec<String>,
     },
 
-    /// `loop` was asked to pair an object axis with an array axis.
-    #[error("`loop` cannot pair an object (`{object}`) with an array (`{array}`)")]
-    LoopKind {
-        /// Placeholder path of the object axis.
-        object: String,
-        /// Placeholder path of the array axis.
-        array: String,
-    },
-
-    /// `loop` object axes do not have the same keys.
-    #[error("`loop` cannot pair `{first}` and `{other}`: different key sets")]
-    LoopKeys {
-        /// Placeholder path of the first axis.
+    /// `loop` was asked to pair axes that do not match the same captures.
+    #[error(
+        "`loop` cannot pair `{first}` and `{other}`: they do not match the same keys or indices"
+    )]
+    LoopMismatch {
+        /// The first axis, which sets the row order.
         first: String,
-        /// Placeholder path of the axis whose keys differ.
+        /// The axis whose captures differ.
         other: String,
     },
 
-    /// The cartesian product of the axes does not fit in `usize`.
-    #[error("`matrix` of {} is too large to expand", path_list(paths))]
+    /// The command count of a `matrix` does not fit in memory.
+    #[error("`matrix` of {} is too large to expand", pattern_list(patterns))]
     MatrixTooLarge {
-        /// Placeholder paths, in template order.
-        paths: Vec<String>,
-    },
-
-    /// `loop` array axes do not have the same length.
-    #[error("`loop` cannot pair `{first}` and `{other}`: lengths {first_len} and {other_len}")]
-    LoopLength {
-        /// Placeholder path of the first axis.
-        first: String,
-        /// Placeholder path of the axis whose length differs.
-        other: String,
-        /// Length of the first axis.
-        first_len: usize,
-        /// Length of the other axis.
-        other_len: usize,
+        /// Placeholder patterns, in template order.
+        patterns: Vec<String>,
     },
 }
 
-fn strategy_required(paths: &[String]) -> String {
+fn strategy_required(patterns: &[String]) -> String {
     format!(
         "two or more varying placeholders require `-s loop` or `-s matrix`: {}",
-        path_list(paths)
+        pattern_list(patterns)
     )
 }
 
-fn path_list(paths: &[String]) -> String {
-    paths
+fn pattern_list(patterns: &[String]) -> String {
+    patterns
         .iter()
-        .map(|path| format!("`{path}`"))
+        .map(|pattern| format!("`%{{{pattern}}}`"))
         .collect::<Vec<_>>()
         .join(", ")
 }
+
+/// Process execution was requested for a command with no program.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
+#[error("no command to run: the template is empty")]
+pub struct MissingCommand;

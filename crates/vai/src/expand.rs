@@ -1,21 +1,21 @@
 //! Combines placeholder matches into commands.
 //!
-//! Lookup resolves one path. This module decides which of those matches vary
-//! and how several varying paths line up.
+//! Lookup finds the matches of one pattern. This module decides which
+//! placeholders vary and how several varying ones line up.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde_json::Value;
 
 use crate::command::Cmd;
 use crate::error::{Error, ExpandError};
-use crate::lookup::{self, Resolved};
-use crate::template::{Part, Path, Template};
+use crate::lookup::{self, Capture, Match};
+use crate::template::{Part, Template};
 
 /// How two or more varying placeholders are combined.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Strategy {
-    /// Pair objects by key or arrays by index.
+    /// Pair placeholders that match the same keys or indices.
     Loop,
     /// Cross the value lists. The last placeholder varies fastest.
     Matrix,
@@ -23,15 +23,16 @@ pub enum Strategy {
 
 /// Expands `template` against `value` into one command per combination.
 ///
-/// A starred path with two or more matches is a varying axis. Zero or one of
-/// those axes produce the commands directly. With two or more, `strategy`
-/// selects [`Strategy::Loop`] or [`Strategy::Matrix`]. A strategy passed with
-/// fewer axes does not change the result.
+/// A placeholder with two or more matches is a varying axis; one match is a
+/// constant. Zero or one axis produce the commands directly. With two or more,
+/// `strategy` selects [`Strategy::Loop`] or [`Strategy::Matrix`]. A strategy
+/// passed with fewer axes does not change the result.
 ///
 /// # Errors
 ///
-/// Returns a lookup error when a path does not select scalars, and an
-/// [`ExpandError`] when several varying paths cannot be combined.
+/// Returns a lookup error when a placeholder does not select scalars, and an
+/// [`ExpandError`] when several varying placeholders cannot be combined or
+/// there are too many commands to hold in memory.
 ///
 /// # Examples
 ///
@@ -40,7 +41,7 @@ pub enum Strategy {
 /// use vai::{Template, expand};
 ///
 /// let value = json!({"target": {"zz": "wasm32", "aa": "x86_64"}});
-/// let template = Template::parse(["cargo", "build", "--target", "{target.*}"])?;
+/// let template = Template::parse(["cargo", "build", "--target", "%{target.*}"])?;
 /// let commands = expand(&value, &template, None)?;
 ///
 /// assert_eq!(commands[0].argv(), ["cargo", "build", "--target", "wasm32"]);
@@ -52,260 +53,178 @@ pub fn expand(
     template: &Template,
     strategy: Option<Strategy>,
 ) -> Result<Vec<Cmd>, Error> {
-    let (constants, axes) = resolve_axes(value, template)?;
-    let rows = combine(&axes, strategy)?;
+    let slots = template
+        .placeholders()
+        .iter()
+        .map(|pattern| {
+            lookup::find(value, pattern).map(|matches| Slot::new(pattern.to_string(), matches))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let rows = combine(&slots, strategy)?;
     Ok(rows
-        .into_iter()
-        .map(|row| render_command(template, &constants, &row))
+        .iter()
+        .map(|row| render(template, &slots, row))
         .collect())
+}
+
+/// One placeholder: a single text, or several that vary.
+enum Slot {
+    Const(String),
+    Axis(Axis),
 }
 
 struct Axis {
-    path: Path,
-    display: String,
-    data: AxisData,
+    pattern: String,
+    /// What each value's segments captured, parallel to `values`.
+    captures: Vec<Vec<Capture>>,
+    values: Vec<String>,
 }
 
-enum AxisData {
-    Object(Vec<(String, String)>),
-    Array(Vec<String>),
-}
-
-fn resolve_axes(
-    value: &Value,
-    template: &Template,
-) -> Result<(HashMap<Path, String>, Vec<Axis>), Error> {
-    let mut constants = HashMap::new();
-    let mut axes = Vec::new();
-    let mut seen = HashSet::new();
-
-    for parts in template.arguments() {
-        for part in parts {
-            let Part::Placeholder(path) = part else {
-                continue;
-            };
-            if !seen.insert(path.clone()) {
-                continue;
-            }
-            match lookup::resolve(value, path)? {
-                Resolved::Scalar(text) => {
-                    constants.insert(path.clone(), text);
-                }
-                Resolved::Object(rows) if rows.len() == 1 => {
-                    let text = only_object(rows);
-                    constants.insert(path.clone(), text);
-                }
-                Resolved::Array(values) if values.len() == 1 => {
-                    let text = only_array(values);
-                    constants.insert(path.clone(), text);
-                }
-                Resolved::Object(rows) => axes.push(Axis::object(path.clone(), rows)),
-                Resolved::Array(values) => axes.push(Axis::array(path.clone(), values)),
-            }
+impl Slot {
+    /// `matches` is never empty, and one match is a constant.
+    fn new(pattern: String, mut matches: Vec<Match>) -> Self {
+        if let [only] = matches.as_mut_slice() {
+            return Slot::Const(std::mem::take(&mut only.value));
         }
-    }
-    Ok((constants, axes))
-}
-
-fn only_object(mut rows: Vec<(String, String)>) -> String {
-    rows.pop().expect("a single match").1
-}
-
-fn only_array(mut values: Vec<String>) -> String {
-    values.pop().expect("a single match")
-}
-
-impl Axis {
-    fn object(path: Path, rows: Vec<(String, String)>) -> Self {
-        Self::new(path, AxisData::Object(rows))
-    }
-
-    fn array(path: Path, values: Vec<String>) -> Self {
-        Self::new(path, AxisData::Array(values))
-    }
-
-    fn new(path: Path, data: AxisData) -> Self {
-        let display = path.display();
-        Self {
-            path,
-            display,
-            data,
-        }
-    }
-
-    fn len(&self) -> usize {
-        match &self.data {
-            AxisData::Object(rows) => rows.len(),
-            AxisData::Array(values) => values.len(),
-        }
+        let (captures, values) = matches
+            .into_iter()
+            .map(|found| (found.captures, found.value))
+            .unzip();
+        Slot::Axis(Axis {
+            pattern,
+            captures,
+            values,
+        })
     }
 
     fn text(&self, index: usize) -> &str {
-        match &self.data {
-            AxisData::Object(rows) => &rows[index].1,
-            AxisData::Array(values) => &values[index],
+        match self {
+            Slot::Const(text) => text,
+            Slot::Axis(axis) => &axis.values[index],
         }
     }
 }
 
-fn combine(axes: &[Axis], strategy: Option<Strategy>) -> Result<Vec<HashMap<Path, String>>, Error> {
-    if axes.len() <= 1 {
-        return Ok(fanout(axes));
-    }
-    let Some(strategy) = strategy else {
-        return Err(ExpandError::StrategyRequired {
-            paths: axes.iter().map(|axis| axis.display.clone()).collect(),
-        }
-        .into());
-    };
-    match strategy {
-        Strategy::Loop => loop_axes(axes).map_err(Error::from),
-        Strategy::Matrix => matrix_axes(axes).map_err(Error::from),
+/// For each command, the value index chosen in every slot. A constant's entry
+/// is unused.
+type Row = Vec<usize>;
+
+fn combine(slots: &[Slot], strategy: Option<Strategy>) -> Result<Vec<Row>, Error> {
+    let axes: Vec<(usize, &Axis)> = slots
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, entry)| match entry {
+            Slot::Axis(axis) => Some((slot, axis)),
+            Slot::Const(_) => None,
+        })
+        .collect();
+    let blank = vec![0; slots.len()];
+
+    match axes.as_slice() {
+        [] => Ok(vec![blank]),
+        [(slot, axis)] => Ok((0..axis.values.len())
+            .map(|index| row_with(&blank, [(*slot, index)]))
+            .collect()),
+        _ => match strategy {
+            None => Err(ExpandError::StrategyRequired {
+                patterns: patterns(&axes),
+            }
+            .into()),
+            Some(Strategy::Loop) => Ok(loop_axes(&axes, &blank)?),
+            Some(Strategy::Matrix) => Ok(matrix_axes(&axes, &blank)?),
+        },
     }
 }
 
-fn fanout(axes: &[Axis]) -> Vec<HashMap<Path, String>> {
-    let Some(axis) = axes.first() else {
-        return vec![HashMap::new()];
-    };
-    (0..axis.len())
-        .map(|index| HashMap::from([(axis.path.clone(), axis.text(index).to_owned())]))
+fn row_with(blank: &Row, choices: impl IntoIterator<Item = (usize, usize)>) -> Row {
+    let mut row = blank.clone();
+    for (slot, index) in choices {
+        row[slot] = index;
+    }
+    row
+}
+
+fn patterns(axes: &[(usize, &Axis)]) -> Vec<String> {
+    axes.iter().map(|(_, axis)| axis.pattern.clone()).collect()
+}
+
+fn loop_axes(axes: &[(usize, &Axis)], blank: &Row) -> Result<Vec<Row>, ExpandError> {
+    let (first_slot, first) = axes[0];
+    let mut others = Vec::with_capacity(axes.len() - 1);
+    for &(slot, axis) in &axes[1..] {
+        let by_captures: HashMap<&Vec<Capture>, usize> = axis
+            .captures
+            .iter()
+            .enumerate()
+            .map(|(index, captures)| (captures, index))
+            .collect();
+        if by_captures.len() != first.captures.len() {
+            return Err(mismatch(first, axis));
+        }
+        others.push((slot, axis, by_captures));
+    }
+
+    first
+        .captures
+        .iter()
+        .enumerate()
+        .map(|(index, captures)| {
+            let mut row = row_with(blank, [(first_slot, index)]);
+            for (slot, axis, by_captures) in &others {
+                row[*slot] = *by_captures
+                    .get(captures)
+                    .ok_or_else(|| mismatch(first, axis))?;
+            }
+            Ok(row)
+        })
         .collect()
 }
 
-fn loop_axes(axes: &[Axis]) -> Result<Vec<HashMap<Path, String>>, ExpandError> {
-    match &axes[0].data {
-        AxisData::Object(rows) => loop_objects(axes, rows),
-        AxisData::Array(values) => loop_arrays(axes, values.len()),
+fn mismatch(first: &Axis, other: &Axis) -> ExpandError {
+    ExpandError::LoopMismatch {
+        first: first.pattern.clone(),
+        other: other.pattern.clone(),
     }
 }
 
-fn loop_objects(
-    axes: &[Axis],
-    first_rows: &[(String, String)],
-) -> Result<Vec<HashMap<Path, String>>, ExpandError> {
-    let first_keys: HashSet<&str> = first_rows.iter().map(|(key, _)| key.as_str()).collect();
-    let mut columns = Vec::with_capacity(axes.len());
-    for axis in axes {
-        match &axis.data {
-            AxisData::Object(rows) => {
-                let column: HashMap<&str, &str> = rows
-                    .iter()
-                    .map(|(key, text)| (key.as_str(), text.as_str()))
-                    .collect();
-                let same_keys = column.len() == first_keys.len()
-                    && first_keys.iter().all(|key| column.contains_key(key));
-                if !same_keys {
-                    return Err(ExpandError::LoopKeys {
-                        first: axes[0].display.clone(),
-                        other: axis.display.clone(),
-                    });
-                }
-                columns.push(column);
-            }
-            AxisData::Array(_) => {
-                return Err(ExpandError::LoopKind {
-                    object: axes[0].display.clone(),
-                    array: axis.display.clone(),
-                });
-            }
-        }
-    }
-
-    Ok(first_rows
+fn matrix_axes(axes: &[(usize, &Axis)], blank: &Row) -> Result<Vec<Row>, ExpandError> {
+    let too_large = || ExpandError::MatrixTooLarge {
+        patterns: patterns(axes),
+    };
+    let total = axes
         .iter()
-        .map(|(key, _)| {
-            axes.iter()
-                .zip(&columns)
-                .map(|(axis, column)| (axis.path.clone(), column[key.as_str()].to_owned()))
-                .collect()
+        .try_fold(1usize, |total, (_, axis)| {
+            total.checked_mul(axis.values.len())
         })
-        .collect())
-}
+        .ok_or_else(too_large)?;
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(total).map_err(|_| too_large())?;
 
-fn loop_arrays(axes: &[Axis], len: usize) -> Result<Vec<HashMap<Path, String>>, ExpandError> {
-    for axis in &axes[1..] {
-        match &axis.data {
-            AxisData::Array(values) if values.len() == len => {}
-            AxisData::Array(values) => {
-                return Err(ExpandError::LoopLength {
-                    first: axes[0].display.clone(),
-                    other: axis.display.clone(),
-                    first_len: len,
-                    other_len: values.len(),
-                });
-            }
-            AxisData::Object(_) => {
-                return Err(ExpandError::LoopKind {
-                    object: axis.display.clone(),
-                    array: axes[0].display.clone(),
-                });
-            }
+    for mut n in 0..total {
+        let mut row = blank.clone();
+        for (slot, axis) in axes.iter().rev() {
+            let len = axis.values.len();
+            row[*slot] = n % len;
+            n /= len;
         }
+        rows.push(row);
     }
-
-    Ok((0..len)
-        .map(|index| {
-            axes.iter()
-                .map(|axis| (axis.path.clone(), axis.text(index).to_owned()))
-                .collect()
-        })
-        .collect())
+    Ok(rows)
 }
 
-fn matrix_axes(axes: &[Axis]) -> Result<Vec<HashMap<Path, String>>, ExpandError> {
-    let mut total = 1usize;
-    for axis in axes {
-        total = total
-            .checked_mul(axis.len())
-            .ok_or_else(|| ExpandError::MatrixTooLarge {
-                paths: axes.iter().map(|axis| axis.display.clone()).collect(),
-            })?;
-    }
-    Ok((0..total)
-        .map(|mut n| {
-            let mut row = HashMap::new();
-            for axis in axes.iter().rev() {
-                let len = axis.len();
-                let index = n % len;
-                n /= len;
-                row.insert(axis.path.clone(), axis.text(index).to_owned());
-            }
-            row
-        })
-        .collect())
-}
-
-fn render_command(
-    template: &Template,
-    constants: &HashMap<Path, String>,
-    row: &HashMap<Path, String>,
-) -> Cmd {
+fn render(template: &Template, slots: &[Slot], row: &Row) -> Cmd {
     let argv = template
-        .arguments()
+        .words()
         .iter()
-        .map(|parts| render_word(parts, constants, row))
+        .map(|parts| {
+            parts
+                .iter()
+                .map(|part| match part {
+                    Part::Literal(text) => text,
+                    Part::Slot(slot) => slots[*slot].text(row[*slot]),
+                })
+                .collect::<String>()
+        })
         .collect();
     Cmd::from_argv(argv)
-}
-
-fn render_word(
-    parts: &[Part],
-    constants: &HashMap<Path, String>,
-    row: &HashMap<Path, String>,
-) -> String {
-    let mut word = String::new();
-    for part in parts {
-        match part {
-            Part::Literal(literal) => word.push_str(literal),
-            Part::Placeholder(path) => {
-                let text = constants
-                    .get(path)
-                    .or_else(|| row.get(path))
-                    .expect("every placeholder was resolved");
-                word.push_str(text);
-            }
-        }
-    }
-    word
 }

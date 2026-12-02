@@ -1,61 +1,88 @@
 use vai::Template;
-use vai::error::TemplateError;
+use vai::error::{TemplateError, TemplateErrorKind};
+use vai::pattern::PatternErrorKind;
 
-fn parse_error(words: &[&str]) -> TemplateError {
-    Template::parse(words).unwrap_err()
-}
-
-fn invalid(argument: usize, offset: usize, message: &str) -> TemplateError {
-    TemplateError {
+fn parse_error(words: &[&str]) -> (usize, usize, TemplateErrorKind) {
+    let TemplateError {
         argument,
         offset,
-        message: message.to_owned(),
-    }
+        kind,
+        ..
+    } = Template::parse(words).unwrap_err();
+    (argument, offset, kind)
+}
+
+fn pattern(
+    argument: usize,
+    offset: usize,
+    kind: PatternErrorKind,
+) -> (usize, usize, TemplateErrorKind) {
+    (argument, offset, TemplateErrorKind::Pattern(kind))
 }
 
 #[test]
 fn a_well_formed_template_parses() {
-    Template::parse(["echo", "{target.*}", "{{ok}}", "a}}b", "{*}", ""]).unwrap();
+    Template::parse([
+        "echo",
+        "%{target.*}",
+        "%%{ok}",
+        "a}b",
+        "{\"a\":1}",
+        "%{*}",
+        "%{a,b}",
+        "%{x.{a,{b,c}}}",
+        "%{a\\}b}",
+        "%{[}]}",
+        "%",
+        "100%",
+        "",
+    ])
+    .unwrap();
 }
 
 #[test]
-fn a_star_must_be_its_own_segment() {
+fn an_unclosed_placeholder_reports_the_opener() {
+    for (word, offset) in [
+        ("pre%{abc", 3),
+        ("%{a{b}", 0),
+        ("é%{a", 2),
+        ("%{a\\}", 0),
+        ("%{[}", 0),
+    ] {
+        assert_eq!(
+            parse_error(&[word]),
+            (0, offset, TemplateErrorKind::UnclosedPlaceholder),
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn pattern_errors_report_offsets_in_the_word() {
     assert_eq!(
-        parse_error(&["{target*}"]),
-        invalid(0, 1, "a `*` must be its own segment")
+        parse_error(&["%{}"]),
+        pattern(0, 2, PatternErrorKind::EmptyPattern)
     );
     assert_eq!(
-        parse_error(&["pre", "{a.b*c}"]),
-        invalid(1, 3, "a `*` must be its own segment")
+        parse_error(&["x", "pre%{a..b}"]),
+        pattern(1, 7, PatternErrorKind::EmptySegment)
+    );
+    assert_eq!(
+        parse_error(&["%{a.**}"]),
+        pattern(0, 4, PatternErrorKind::TrailingGlobStar)
+    );
+    assert_eq!(
+        parse_error(&["é%{é.é[]}"]),
+        pattern(0, 9, PatternErrorKind::EmptyClass)
     );
 }
 
 #[test]
-fn a_placeholder_can_contain_only_one_star() {
+fn an_error_after_an_earlier_placeholder_or_escape_keeps_its_offset() {
     assert_eq!(
-        parse_error(&["{a.*.b.*}"]),
-        invalid(0, 7, "a placeholder can contain only one `*`")
+        parse_error(&["%%{x} %{a} %{b..c}"]),
+        pattern(0, 15, PatternErrorKind::EmptySegment)
     );
-    assert_eq!(
-        parse_error(&["{a.*.*}"]),
-        invalid(0, 5, "a placeholder can contain only one `*`")
-    );
-}
-
-#[test]
-fn braces_must_form_a_path() {
-    assert_eq!(
-        parse_error(&["pre{abc"]),
-        invalid(0, 3, "unclosed placeholder")
-    );
-    assert_eq!(parse_error(&["pre}"]), invalid(0, 3, "unexpected `}`"));
-    assert_eq!(parse_error(&["{}"]), invalid(0, 0, "expected a path"));
-    assert_eq!(
-        parse_error(&["{a..b}"]),
-        invalid(0, 3, "empty path segment")
-    );
-    assert_eq!(parse_error(&["{.a}"]), invalid(0, 1, "empty path segment"));
-    assert_eq!(parse_error(&["{a.}"]), invalid(0, 3, "empty path segment"));
 }
 
 #[test]
