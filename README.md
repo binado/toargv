@@ -35,7 +35,7 @@ $ vai params.toml --exec -s loop -- cargo build --target '%{target.*}' --profile
 ```
 
 ```text
-vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going]] [-s loop|matrix] [-- TEMPLATE...]
+vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going] [-j N]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 Run `vai --help` for the options.
@@ -80,6 +80,8 @@ echo 'Hello,' Brazil
 - The first template word is the program. The first `--` ends vai's options; a later `--` is an ordinary template word.
 - Programs are spawned directly, without a shell, in template order. Printed output is shell-quoted, one line per command. `-n` prints the commands `--exec` would run.
 - `--exec` prints each command to standard error, in the same form as `-n`, before running it. It stops at the first nonzero status and exits with it. `--keep-going` runs every command, including after one that cannot be spawned, and then exits with the status of the first one that failed (1 for a spawn failure).
+- `--jobs N` (`-j N`) runs up to N commands at once. Each command's output goes to its own file under `.vai/logs/<UTC time>/`, numbered in command order and starting with the command line; vai writes `.vai/.gitignore` so the logs stay out of git. Standard input is closed for these commands. On a terminal, each running command shows a spinner that becomes ✓ or ✗; otherwise one line is printed per finished command. After a failure no new command starts, running ones finish, and vai repeats the last lines of each failed log. "First failure" means the first to finish, and with `--keep-going` vai exits with its status. Ctrl-C stops new commands, waits for running ones, and exits with status 130; a second Ctrl-C exits at once.
+- `-n` prints the same lines with or without `--jobs`.
 - `-` reads standard input. `--format` is required for standard input and for paths without a `.toml` or `.json` extension.
 
 ## Caveats

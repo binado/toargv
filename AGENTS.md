@@ -133,7 +133,7 @@ the crate exhaustive. Public error types are `#[non_exhaustive]`.
 One flat command, no subcommands (`cli.rs`):
 
 ```text
-vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going]] [-s loop|matrix] [-- TEMPLATE...]
+vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going] [-j N]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 `last = true` is the clap boundary. The first `--` ends vai's options. A later `--`
@@ -147,7 +147,7 @@ All modes load once and expand once, then use `Cli::mode`:
 - `--check` expands and discards the result;
 - `--exec` echoes each command to stderr, then spawns it, in order, and stops at the
   first nonzero status; with `--keep-going` it runs every command and exits with the
-  first failure's status;
+  first failure's status; with `--jobs N` it runs up to N at once (see below);
 - `-n` prints what `--exec` would spawn, and fails when a command has no program.
 
 Do not re-read raw CLI booleans in `main.rs`; resolve combinations in `Cli::mode`.
@@ -157,9 +157,16 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
 ### Output modes and the shell
 
 - **Execution never goes through a shell.** `Cmd` becomes a `Command` that takes
-  each argument as one argument, and `main.rs` spawns it directly. Spaces and
+  each argument as one argument, and `exec` spawns it directly. Spaces and
   metacharacters remain inside their argv entries. Unix signal termination maps to
   `128 + signal`.
+- **Parallel mode (`--jobs`) captures output to files.** `exec::run_parallel` runs
+  workers in `std::thread::scope`, each child with stdin closed and stdout/stderr on
+  one log file under `.vai/logs/<UTC stamp>/`, so there are no pipes to drain. The
+  live view is an indicatif `MultiProgress` on stderr; when it is hidden (no
+  terminal) a plain line is printed per finished command. A `ctrlc` handler, only
+  installed in this mode, stops new commands and yields `Outcome::Interrupted`
+  (exit 130). Execution still never goes through a shell.
 - **Printing is deliberately shell syntax.** `render_shell` quotes each argument with
   `shlex::try_quote`. Use only the `try_*` API; deprecated plain quoting APIs have
   security issues. Per-argument quoting lets `Error::Unquotable` identify values

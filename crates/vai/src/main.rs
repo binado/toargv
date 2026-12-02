@@ -8,12 +8,16 @@ use vai::cli::{Cli, Mode};
 use vai::exec::{self, Outcome};
 use vai::{Template, expand, load_config, render_command, render_shell};
 
+/// The shell convention for termination by SIGINT.
+const INTERRUPTED: i32 = 130;
+
 fn main() {
     let cli = Cli::parse();
 
     match run(cli) {
         Ok(Outcome::Success) => {}
         Ok(Outcome::Failed(status)) => process::exit(exit_code(status)),
+        Ok(Outcome::Interrupted) => process::exit(INTERRUPTED),
         Err(error) => {
             eprintln!("error: {error}");
             process::exit(1);
@@ -48,7 +52,10 @@ fn run(cli: Cli) -> Result<Outcome, vai::Error> {
             }
             Ok(Outcome::Success)
         }
-        Mode::Exec(options) => exec::run_sequential(&commands, &options),
+        Mode::Exec(options) => match options.jobs {
+            Some(jobs) => exec::run_parallel(&commands, jobs, options.keep_going),
+            None => exec::run_sequential(&commands, &options),
+        },
     }
 }
 

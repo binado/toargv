@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
@@ -11,7 +12,7 @@ use crate::load::Format;
     version,
     about = "Turn a TOML or JSON file into commands",
     override_usage = "vai <CONFIG> [--format <FORMAT>] \
-        [--check | --exec [-n] [--keep-going]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
+        [--check | --exec [-n] [--keep-going] [-j <N>]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
 )]
 pub struct Cli {
     /// TOML or JSON parameter file, or `-` for standard input.
@@ -40,6 +41,16 @@ pub struct Cli {
     /// Run every command even after one fails, then exit with the first failure's status.
     #[arg(long, requires = "exec", conflicts_with = "check")]
     pub keep_going: bool,
+
+    /// Run up to N commands at once, logging each one's output under `.vai/logs/`.
+    #[arg(
+        short = 'j',
+        long,
+        value_name = "N",
+        requires = "exec",
+        conflicts_with = "check"
+    )]
+    pub jobs: Option<NonZeroUsize>,
 
     /// Command template. The first `--` ends vai's options.
     #[arg(last = true, value_name = "TEMPLATE")]
@@ -82,6 +93,8 @@ pub enum Mode {
 pub struct ExecOptions {
     /// Run every command even after one fails.
     pub keep_going: bool,
+    /// Run this many commands at once, with output captured to log files.
+    pub jobs: Option<NonZeroUsize>,
 }
 
 impl Cli {
@@ -94,6 +107,7 @@ impl Cli {
         } else if self.exec {
             Mode::Exec(ExecOptions {
                 keep_going: self.keep_going,
+                jobs: self.jobs,
             })
         } else {
             Mode::Print

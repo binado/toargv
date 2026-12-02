@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
@@ -203,6 +204,10 @@ fn conflicting_modes_are_usage_errors() {
         &["--keep-going"],
         &["--check", "--keep-going"],
         &["--check", "--exec", "--keep-going"],
+        &["--jobs", "2"],
+        &["--check", "--jobs", "2"],
+        &["--exec", "--jobs", "0"],
+        &["--exec", "--jobs", "x"],
     ] {
         let mut arguments = vec![config.as_str()];
         arguments.extend(flags);
@@ -537,4 +542,240 @@ fn json_arguments_pass_through_without_escaping() {
         vai(&[&config, "--", "echo", r#"{"a":1}"#]),
         "echo '{\"a\":1}'\n",
     );
+}
+
+fn vai_in(directory: &Path, arguments: &[&str]) -> Output {
+    command(arguments).current_dir(directory).output().unwrap()
+}
+
+fn run_dirs(directory: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = fs::read_dir(directory.join(".vai/logs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_runs_every_command_and_writes_one_log_each() {
+    let (directory, config) = fixture(TARGETS);
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "--jobs",
+            "2",
+            "--",
+            "sh",
+            "-c",
+            "echo out $0; echo err $0 >&2",
+            "%{target.*}",
+        ],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let [run] = &run_dirs(directory.path())[..] else {
+        panic!("expected one run directory");
+    };
+    let name = run.file_name().unwrap().to_str().unwrap();
+    assert!(
+        name.len() == 15
+            && name.as_bytes()[8] == b'-'
+            && name.chars().filter(char::is_ascii_digit).count() == 14,
+        "{name}"
+    );
+    for (log, target) in [("1.log", "wasm32"), ("2.log", "x86_64")] {
+        let text = fs::read_to_string(run.join(log)).unwrap();
+        let mut lines = text.lines();
+        assert_eq!(
+            lines.next(),
+            Some(format!("$ sh -c 'echo out $0; echo err $0 >&2' {target}").as_str())
+        );
+        let mut rest: Vec<_> = lines.collect();
+        rest.sort_unstable();
+        assert_eq!(rest, [format!("err {target}"), format!("out {target}")]);
+    }
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains(&format!("logs: .vai/logs/{name}/")),
+        "{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_writes_a_gitignore_in_the_vai_dir() {
+    let (directory, config) = fixture("");
+
+    for _ in 0..2 {
+        let output = vai_in(
+            directory.path(),
+            &[&config, "--exec", "-j", "1", "--", "true"],
+        );
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    assert_eq!(
+        fs::read_to_string(directory.path().join(".vai/.gitignore")).unwrap(),
+        "*\n"
+    );
+    assert_eq!(run_dirs(directory.path()).len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_stops_starting_commands_after_a_failure() {
+    let (directory, config) = fixture("script = [\"touch first; exit 4\", \"touch second\"]\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "--jobs",
+            "1",
+            "--",
+            "sh",
+            "-c",
+            "%{script.*}",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert!(directory.path().join("first").exists());
+    assert!(!directory.path().join("second").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_with_keep_going_runs_everything() {
+    let (directory, config) =
+        fixture("script = [\"touch a; exit 3\", \"touch b; exit 5\", \"touch c\"]\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "--jobs",
+            "1",
+            "--keep-going",
+            "--",
+            "sh",
+            "-c",
+            "%{script.*}",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    for marker in ["a", "b", "c"] {
+        assert!(directory.path().join(marker).exists(), "{marker}");
+    }
+}
+
+#[test]
+fn jobs_reports_a_missing_program() {
+    let (directory, config) = fixture("");
+
+    assert_failure(
+        vai_in(
+            directory.path(),
+            &[
+                &config,
+                "--exec",
+                "--jobs",
+                "2",
+                "--",
+                "vai-no-such-program",
+            ],
+        ),
+        1,
+        "failed to execute `vai-no-such-program`",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_prints_plain_status_lines_without_a_terminal() {
+    let (directory, config) = fixture("code = [\"0\", \"6\"]\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "--jobs",
+            "1",
+            "--keep-going",
+            "--",
+            "sh",
+            "-c",
+            "echo tail-$0; exit $0",
+            "%{code.*}",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!stderr.contains('\x1b'), "{stderr:?}");
+    let lines: Vec<_> = stderr.lines().collect();
+    assert!(
+        lines[0].starts_with("✓ sh -c 'echo tail-$0; exit $0' 0 "),
+        "{stderr}"
+    );
+    assert!(
+        lines[1].starts_with("✗ sh -c 'echo tail-$0; exit $0' 6  exit status: 6"),
+        "{stderr}"
+    );
+    assert!(lines.contains(&"tail-6"), "{stderr}");
+    assert!(!lines.contains(&"tail-0"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_shows_only_the_last_lines_of_a_large_failed_log() {
+    let (directory, config) = fixture("code = \"1\"\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "--jobs",
+            "1",
+            "--",
+            "sh",
+            "-c",
+            "i=0; while [ $i -lt 40000 ]; do echo line-$i; i=$((i+1)); done; exit $0",
+            "%{code}",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let lines: Vec<_> = stderr.lines().collect();
+    assert!(lines.contains(&"line-39999"), "{stderr}");
+    assert!(lines.contains(&"line-39990"), "{stderr}");
+    assert!(!lines.contains(&"line-39989"), "{stderr}");
+}
+
+#[test]
+fn dry_run_ignores_jobs() {
+    let (_directory, config) = fixture(TARGETS);
+    let words = ["--", "echo", "%{target.*}"];
+
+    let mut dry_run = vec![config.as_str(), "--exec", "-n"];
+    dry_run.extend(words);
+    let mut with_jobs = vec![config.as_str(), "--exec", "-n", "--jobs", "3"];
+    with_jobs.extend(words);
+
+    let dry_run = vai(&dry_run);
+    let with_jobs = vai(&with_jobs);
+    assert!(with_jobs.status.success(), "{with_jobs:?}");
+    assert_eq!(dry_run.stdout, with_jobs.stdout);
 }

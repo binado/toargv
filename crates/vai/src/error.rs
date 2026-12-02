@@ -61,6 +61,16 @@ pub enum Error {
         source: io::Error,
     },
 
+    /// A log file or directory for `--jobs` could not be written.
+    #[error("failed to write log `{path}`: {source}")]
+    Log {
+        /// Path that could not be written.
+        path: PathBuf,
+        /// Underlying filesystem error.
+        #[source]
+        source: io::Error,
+    },
+
     /// Process execution was requested and the template names no program.
     #[error(transparent)]
     MissingCommand(#[from] MissingCommand),
