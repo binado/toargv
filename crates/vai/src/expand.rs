@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::command::Cmd;
 use crate::error::{Error, ExpandError};
 use crate::lookup::{Match, Matcher};
+use crate::pattern::Pattern;
 use crate::template::{Part, Selector, Template};
 
 /// How two or more varying patterns are combined.
@@ -62,10 +63,7 @@ pub fn expand(
     let slots: Vec<Slot> = patterns
         .iter()
         .zip(matcher.find_all(value)?)
-        .map(|(pattern, matches)| Slot {
-            pattern: pattern.to_string(),
-            matches,
-        })
+        .map(|(pattern, matches)| Slot { pattern, matches })
         .collect();
     let rows = combine(&slots, strategy)?;
     Ok(rows
@@ -75,13 +73,15 @@ pub fn expand(
 }
 
 /// All matches of one pattern. A single match is a constant.
-struct Slot {
-    pattern: String,
+struct Slot<'a> {
+    pattern: &'a Pattern,
     matches: Vec<Match>,
 }
 
-/// For each command, the match index chosen in every slot.
-type Row = Vec<usize>;
+/// For each command, the match chosen in every varying slot as
+/// `(slot, match index)`. A slot a row does not name is a constant, so it
+/// uses its only match.
+type Row = Vec<(usize, usize)>;
 
 fn combine(slots: &[Slot], strategy: Option<Strategy>) -> Result<Vec<Row>, Error> {
     let axes: Vec<(usize, &Slot)> = slots
@@ -89,37 +89,30 @@ fn combine(slots: &[Slot], strategy: Option<Strategy>) -> Result<Vec<Row>, Error
         .enumerate()
         .filter(|(_, entry)| entry.matches.len() > 1)
         .collect();
-    let blank = vec![0; slots.len()];
 
     match axes.as_slice() {
-        [] => Ok(vec![blank]),
+        [] => Ok(vec![Row::new()]),
         [(slot, axis)] => Ok((0..axis.matches.len())
-            .map(|index| row_with(&blank, [(*slot, index)]))
+            .map(|index| vec![(*slot, index)])
             .collect()),
         _ => match strategy {
             None => Err(ExpandError::StrategyRequired {
                 patterns: patterns(&axes),
             }
             .into()),
-            Some(Strategy::Loop) => Ok(loop_axes(&axes, &blank)?),
-            Some(Strategy::Matrix) => Ok(matrix_axes(&axes, &blank)?),
+            Some(Strategy::Loop) => Ok(loop_axes(&axes)?),
+            Some(Strategy::Matrix) => Ok(matrix_axes(&axes)?),
         },
     }
 }
 
-fn row_with(blank: &Row, choices: impl IntoIterator<Item = (usize, usize)>) -> Row {
-    let mut row = blank.clone();
-    for (slot, index) in choices {
-        row[slot] = index;
-    }
-    row
-}
-
 fn patterns(axes: &[(usize, &Slot)]) -> Vec<String> {
-    axes.iter().map(|(_, axis)| axis.pattern.clone()).collect()
+    axes.iter()
+        .map(|(_, axis)| axis.pattern.to_string())
+        .collect()
 }
 
-fn loop_axes(axes: &[(usize, &Slot)], blank: &Row) -> Result<Vec<Row>, ExpandError> {
+fn loop_axes(axes: &[(usize, &Slot)]) -> Result<Vec<Row>, ExpandError> {
     let (first_slot, first) = axes[0];
     let mut others = Vec::with_capacity(axes.len() - 1);
     for &(slot, axis) in &axes[1..] {
@@ -140,11 +133,12 @@ fn loop_axes(axes: &[(usize, &Slot)], blank: &Row) -> Result<Vec<Row>, ExpandErr
         .iter()
         .enumerate()
         .map(|(index, found)| {
-            let mut row = row_with(blank, [(first_slot, index)]);
+            let mut row = vec![(first_slot, index)];
             for (slot, axis, by_captures) in &others {
-                row[*slot] = *by_captures
+                let paired = by_captures
                     .get(found.captures.as_slice())
                     .ok_or_else(|| mismatch(first, axis))?;
+                row.push((*slot, *paired));
             }
             Ok(row)
         })
@@ -153,12 +147,12 @@ fn loop_axes(axes: &[(usize, &Slot)], blank: &Row) -> Result<Vec<Row>, ExpandErr
 
 fn mismatch(first: &Slot, other: &Slot) -> ExpandError {
     ExpandError::LoopMismatch {
-        first: first.pattern.clone(),
-        other: other.pattern.clone(),
+        first: first.pattern.to_string(),
+        other: other.pattern.to_string(),
     }
 }
 
-fn matrix_axes(axes: &[(usize, &Slot)], blank: &Row) -> Result<Vec<Row>, ExpandError> {
+fn matrix_axes(axes: &[(usize, &Slot)]) -> Result<Vec<Row>, ExpandError> {
     let too_large = || ExpandError::MatrixTooLarge {
         patterns: patterns(axes),
     };
@@ -172,10 +166,10 @@ fn matrix_axes(axes: &[(usize, &Slot)], blank: &Row) -> Result<Vec<Row>, ExpandE
     rows.try_reserve_exact(total).map_err(|_| too_large())?;
 
     for mut n in 0..total {
-        let mut row = blank.clone();
+        let mut row = Row::with_capacity(axes.len());
         for (slot, axis) in axes.iter().rev() {
             let len = axis.matches.len();
-            row[*slot] = n % len;
+            row.push((*slot, n % len));
             n /= len;
         }
         rows.push(row);
@@ -193,7 +187,11 @@ fn render(template: &Template, slots: &[Slot], row: &Row) -> Cmd {
                 .map(|part| match part {
                     Part::Literal(text) => Cow::Borrowed(text.as_str()),
                     Part::Slot(slot, selector) => {
-                        let found = &slots[*slot].matches[row[*slot]];
+                        let chosen = row
+                            .iter()
+                            .find_map(|&(s, index)| (s == *slot).then_some(index))
+                            .unwrap_or(0);
+                        let found = &slots[*slot].matches[chosen];
                         match selector {
                             Selector::Value => Cow::Borrowed(found.value.as_str()),
                             Selector::Key => Cow::Owned(found.captures[0].join("/")),

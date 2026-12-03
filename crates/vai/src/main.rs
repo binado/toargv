@@ -36,13 +36,7 @@ fn run(cli: Cli) -> Result<Outcome, vai::Error> {
     match cli.mode() {
         Mode::Check => Ok(Outcome::Success),
         Mode::Print => {
-            let lines = commands
-                .iter()
-                .map(|cmd| render_shell(&cmd.argv()))
-                .collect::<Result<Vec<_>, _>>()?;
-            for line in lines {
-                println!("{line}");
-            }
+            print_lines(commands.iter().map(|cmd| render_shell(&cmd.argv())))?;
             Ok(Outcome::Success)
         }
         Mode::Json => {
@@ -52,13 +46,11 @@ fn run(cli: Cli) -> Result<Outcome, vai::Error> {
             Ok(Outcome::Success)
         }
         Mode::DryRun => {
-            let lines = commands
-                .iter()
-                .map(|cmd| render_command(&Command::try_from(cmd)?))
-                .collect::<Result<Vec<_>, _>>()?;
-            for line in lines {
-                println!("{line}");
-            }
+            print_lines(
+                commands
+                    .iter()
+                    .map(|cmd| render_command(&Command::try_from(cmd)?)),
+            )?;
             Ok(Outcome::Success)
         }
         Mode::Exec(options) => match options.jobs {
@@ -72,6 +64,15 @@ fn run(cli: Cli) -> Result<Outcome, vai::Error> {
             None => exec::run_sequential(&commands, &options),
         },
     }
+}
+
+/// Renders every line before writing any, so a later failure leaves stdout empty.
+fn print_lines(lines: impl Iterator<Item = Result<String, vai::Error>>) -> Result<(), vai::Error> {
+    let lines = lines.collect::<Result<Vec<_>, _>>()?;
+    for line in lines {
+        println!("{line}");
+    }
+    Ok(())
 }
 
 fn exit_code(status: ExitStatus) -> i32 {
