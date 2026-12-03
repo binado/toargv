@@ -9,50 +9,26 @@ use crate::error::MissingCommand;
 /// Built from an expanded template. It has no program when the template is
 /// empty, which is enough to print a blank line but not to run anything.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Cmd(Kind);
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum Kind {
-    Empty,
-    Program { program: String, args: Vec<String> },
-}
+pub struct Cmd(Vec<String>);
 
 impl Cmd {
     pub(crate) fn from_argv(argv: Vec<String>) -> Self {
-        let mut argv = argv.into_iter();
-        match argv.next() {
-            None => Self(Kind::Empty),
-            Some(program) => Self(Kind::Program {
-                program,
-                args: argv.collect(),
-            }),
-        }
+        Self(argv)
     }
 
     /// Returns the program, if the template has a first word.
     pub fn program(&self) -> Option<&str> {
-        match &self.0 {
-            Kind::Empty => None,
-            Kind::Program { program, .. } => Some(program),
-        }
+        self.0.first().map(String::as_str)
     }
 
     /// Returns the arguments after the program.
     pub fn args(&self) -> &[String] {
-        match &self.0 {
-            Kind::Empty => &[],
-            Kind::Program { args, .. } => args,
-        }
+        self.0.get(1..).unwrap_or_default()
     }
 
     /// Returns the program, if any, followed by the arguments.
     pub fn argv(&self) -> Vec<String> {
-        match &self.0 {
-            Kind::Empty => Vec::new(),
-            Kind::Program { program, args } => {
-                std::iter::once(program).chain(args).cloned().collect()
-            }
-        }
+        self.0.clone()
     }
 }
 
@@ -71,13 +47,9 @@ impl TryFrom<&Cmd> for Command {
     ///
     /// Returns [`MissingCommand`] if the command has no program.
     fn try_from(cmd: &Cmd) -> Result<Self, MissingCommand> {
-        match &cmd.0 {
-            Kind::Empty => Err(MissingCommand),
-            Kind::Program { program, args } => {
-                let mut command = Command::new(program);
-                command.args(args);
-                Ok(command)
-            }
-        }
+        let program = cmd.program().ok_or(MissingCommand)?;
+        let mut command = Command::new(program);
+        command.args(cmd.args());
+        Ok(command)
     }
 }
