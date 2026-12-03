@@ -46,6 +46,10 @@ pub(crate) fn find_all(root: &Value, patterns: &[Pattern]) -> Result<Vec<Vec<Mat
 
 struct Walk<'a> {
     patterns: &'a [Pattern],
+    /// One matcher per pattern, so each path is tested once per pattern. If
+    /// lookup is ever too slow, try a `globset::GlobSet`, which tests every
+    /// pattern in one pass. Its build can fail on globset's size limit even
+    /// when each glob compiled, so it needs a fallback to these matchers.
     matchers: Vec<GlobMatcher>,
     path: Vec<String>,
     matches: Vec<Vec<Match>>,
