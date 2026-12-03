@@ -24,13 +24,14 @@ fn pattern(
 fn a_well_formed_template_parses() {
     Template::parse([
         "echo",
-        "%{target.*}",
+        "%{target/*}",
         "%%{ok}",
         "a}b",
         "{\"a\":1}",
         "%{*}",
         "%{a,b}",
-        "%{x.{a,{b,c}}}",
+        "%{x/{a,{b,c}}}",
+        "%{python3.11}",
         "%{a\\}b}",
         "%{[}]}",
         "%",
@@ -64,23 +65,25 @@ fn pattern_errors_report_offsets_in_the_word() {
         pattern(0, 2, PatternErrorKind::EmptyPattern)
     );
     assert_eq!(
-        parse_error(&["x", "pre%{a..b}"]),
+        parse_error(&["x", "pre%{a//b}"]),
         pattern(1, 7, PatternErrorKind::EmptySegment)
     );
     assert_eq!(
-        parse_error(&["%{a.**}"]),
-        pattern(0, 4, PatternErrorKind::TrailingGlobStar)
+        parse_error(&["%{**/a/**}"]),
+        pattern(0, 7, PatternErrorKind::ManyGlobStars)
     );
-    assert_eq!(
-        parse_error(&["é%{é.é[]}"]),
-        pattern(0, 9, PatternErrorKind::EmptyClass)
-    );
+    let (argument, offset, kind) = parse_error(&["é%{é/é[]}"]);
+    assert_eq!((argument, offset), (0, 7));
+    assert!(matches!(
+        kind,
+        TemplateErrorKind::Pattern(PatternErrorKind::Glob(_))
+    ));
 }
 
 #[test]
 fn an_error_after_an_earlier_placeholder_or_escape_keeps_its_offset() {
     assert_eq!(
-        parse_error(&["%%{x} %{a} %{b..c}"]),
+        parse_error(&["%%{x} %{a} %{b//c}"]),
         pattern(0, 15, PatternErrorKind::EmptySegment)
     );
 }
@@ -94,10 +97,10 @@ fn an_empty_word_list_is_an_empty_template() {
 fn key_selectors_reject_patterns_without_exactly_one_wildcard() {
     for (word, kind) in [
         ("é%{k:name}", TemplateErrorKind::KeyPatternWithoutWildcard),
-        ("é%{k:a.b}", TemplateErrorKind::KeyPatternWithoutWildcard),
-        ("é%{k:*.?}", TemplateErrorKind::KeyPatternWithManyWildcards),
-        ("é%{k:**.name}", TemplateErrorKind::KeyPatternWithGlobStar),
-        ("é%{k:*.**.name}", TemplateErrorKind::KeyPatternWithGlobStar),
+        ("é%{k:a/b}", TemplateErrorKind::KeyPatternWithoutWildcard),
+        ("é%{k:*/?}", TemplateErrorKind::KeyPatternWithManyWildcards),
+        ("é%{k:**/name}", TemplateErrorKind::KeyPatternWithGlobStar),
+        ("é%{k:*/**/name}", TemplateErrorKind::KeyPatternWithGlobStar),
     ] {
         assert_eq!(parse_error(&["echo", word]), (1, 6, kind), "{word}");
     }
@@ -105,12 +108,12 @@ fn key_selectors_reject_patterns_without_exactly_one_wildcard() {
 
 #[test]
 fn value_selectors_accept_globstar_and_many_wildcards() {
-    assert!(Template::parse(["%{v:**.target}", "%{v:*.*}"]).is_ok());
+    assert!(Template::parse(["%{v:**/target}", "%{v:*/*}"]).is_ok());
 }
 
 #[test]
 fn other_colons_stay_in_the_pattern() {
-    for word in ["%{a:b}", "%{key:*}", "%{kk:x}", "%{K:x}", "%{x.k:y}"] {
+    for word in ["%{a:b}", "%{key:*}", "%{kk:x}", "%{K:x}", "%{x/k:y}"] {
         assert!(Template::parse([word]).is_ok(), "{word}");
     }
 }
@@ -118,15 +121,15 @@ fn other_colons_stay_in_the_pattern() {
 #[test]
 fn pattern_error_offsets_include_selector_prefixes() {
     assert_eq!(
-        parse_error(&["echo", "é%{v:é[]}"]),
-        pattern(1, 8, PatternErrorKind::EmptyClass)
+        parse_error(&["echo", "é%{v:é//x}"]),
+        pattern(1, 9, PatternErrorKind::EmptySegment)
     );
     assert_eq!(
         parse_error(&["%{k:}"]),
         pattern(0, 4, PatternErrorKind::EmptyPattern)
     );
     assert_eq!(
-        parse_error(&["é%{k:*.**}"]),
-        pattern(0, 8, PatternErrorKind::TrailingGlobStar)
+        parse_error(&["é%{k:**/x/**}"]),
+        pattern(0, 11, PatternErrorKind::ManyGlobStars)
     );
 }

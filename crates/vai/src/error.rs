@@ -137,16 +137,11 @@ pub struct LookupError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum LookupErrorKind {
-    /// A key the pattern names is absent.
-    MissingKey,
-    /// The pattern needs an object here.
-    ExpectedObject,
-    /// A `*` segment needs an object or an array here.
-    ExpectedObjectOrArray,
-    /// A wildcard segment met an object or array with no entries.
-    EmptyCollection,
-    /// The pattern ended on null, an object, or an array.
+    /// The pattern matched null, an object, or an array.
     NotScalar,
+    /// The pattern matched a path with a key that contains a path separator,
+    /// which a pattern cannot tell apart from two keys.
+    SeparatorInKey,
     /// Nothing in the document matches the pattern.
     NoMatch,
 }
@@ -154,26 +149,17 @@ pub enum LookupErrorKind {
 impl LookupErrorKind {
     fn describe(self) -> &'static str {
         match self {
-            Self::MissingKey => "missing key",
-            Self::ExpectedObject => "expected an object",
-            Self::ExpectedObjectOrArray => "expected an object or array",
-            Self::EmptyCollection => "expected a non-empty object or array",
             Self::NotScalar => "expected a string, number, or boolean",
+            Self::SeparatorInKey => "a key on this path contains a path separator",
             Self::NoMatch => "no match",
         }
     }
 }
 
-/// A position in a configuration document: keys and indices from the root.
+/// A position in a configuration document: keys and decimal array indices
+/// from the root.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Location(pub(crate) Vec<Step>);
-
-/// One step of a [`Location`].
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Step {
-    Key(String),
-    Index(usize),
-}
+pub struct Location(pub(crate) Vec<String>);
 
 impl Location {
     /// Whether this is the document root.
@@ -184,19 +170,14 @@ impl Location {
 
 impl fmt::Display for Location {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (position, step) in self.0.iter().enumerate() {
-            match step {
-                Step::Key(key) => {
-                    if position > 0 {
-                        f.write_str(".")?;
-                    }
-                    if is_bare(key) {
-                        f.write_str(key)?;
-                    } else {
-                        write!(f, "{key:?}")?;
-                    }
-                }
-                Step::Index(index) => write!(f, "[{index}]")?,
+        for (position, key) in self.0.iter().enumerate() {
+            if position > 0 {
+                f.write_str("/")?;
+            }
+            if is_bare(key) {
+                f.write_str(key)?;
+            } else {
+                write!(f, "{key:?}")?;
             }
         }
         Ok(())
@@ -207,7 +188,7 @@ fn is_bare(key: &str) -> bool {
     !key.is_empty()
         && key
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 fn lookup_message(pattern: &str, location: &Location, kind: &LookupErrorKind) -> String {
@@ -239,6 +220,14 @@ pub enum ExpandError {
         first: String,
         /// The axis whose captures differ.
         other: String,
+    },
+
+    /// The patterns are too large to compile into one matcher. The message
+    /// gives only their count, since each may be very long.
+    #[error("the template's {} patterns are too large to match together", patterns.len())]
+    PatternsTooLarge {
+        /// Patterns, in template order.
+        patterns: Vec<String>,
     },
 
     /// The command count of a `matrix` does not fit in memory.

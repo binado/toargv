@@ -3,7 +3,7 @@
 //! Parsing reads template words and never the parameter file.
 
 use crate::error::{TemplateError, TemplateErrorKind};
-use crate::pattern::Pattern;
+use crate::pattern::{Pattern, Segment};
 
 /// A command shape: one group of parts for each template word.
 ///
@@ -34,20 +34,14 @@ pub(crate) enum Selector {
 
 /// Why `pattern` cannot name a key, if it cannot.
 fn key_pattern_error(pattern: &Pattern) -> Option<TemplateErrorKind> {
-    let mut wildcards = pattern.wildcards();
-    match (wildcards.next(), wildcards.next()) {
-        (None, _) => Some(TemplateErrorKind::KeyPatternWithoutWildcard),
-        (Some(first), None) if first.is_glob_star() => {
-            Some(TemplateErrorKind::KeyPatternWithGlobStar)
-        }
-        (Some(_), None) => None,
-        (Some(_), Some(_)) => {
-            if pattern.wildcards().any(|segment| segment.is_glob_star()) {
-                Some(TemplateErrorKind::KeyPatternWithGlobStar)
-            } else {
-                Some(TemplateErrorKind::KeyPatternWithManyWildcards)
-            }
-        }
+    let wildcards: Vec<Segment> = pattern.wildcards().collect();
+    if wildcards.contains(&Segment::GlobStar) {
+        return Some(TemplateErrorKind::KeyPatternWithGlobStar);
+    }
+    match wildcards.len() {
+        0 => Some(TemplateErrorKind::KeyPatternWithoutWildcard),
+        1 => None,
+        _ => Some(TemplateErrorKind::KeyPatternWithManyWildcards),
     }
 }
 

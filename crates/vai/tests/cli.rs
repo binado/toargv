@@ -68,7 +68,7 @@ fn prints_one_line_per_command() {
     let (_directory, config) = fixture(TARGETS);
 
     assert_stdout(
-        vai(&[&config, "--", "cargo", "build", "--target", "%{target.*}"]),
+        vai(&[&config, "--", "cargo", "build", "--target", "%{target/*}"]),
         "cargo build --target wasm32\ncargo build --target x86_64\n",
     );
 }
@@ -78,7 +78,7 @@ fn key_placeholders_print_as_one_quoted_argument() {
     let (_directory, config) = fixture("[m]\n\"a b\" = \"1\"\nc = \"2\"\n");
 
     assert_stdout(
-        vai(&[&config, "--", "echo", "%{k:m.*}=%{v:m.*}"]),
+        vai(&[&config, "--", "echo", "%{k:m/*}=%{v:m/*}"]),
         "echo 'a b=1'\necho 'c=2'\n",
     );
 }
@@ -99,7 +99,7 @@ fn json_prints_expanded_argv_in_order() {
             "json",
             "--json",
             "--",
-            "%{program.*}",
+            "%{program/*}",
             "%{text}",
             "",
             "--json",
@@ -144,7 +144,7 @@ fn a_later_double_dash_is_a_template_word() {
 #[test]
 fn loop_and_matrix_are_selected_with_the_strategy_flag() {
     let (_directory, config) = fixture(TARGETS);
-    let words = ["--", "echo", "%{target.*}", "%{profile.*}"];
+    let words = ["--", "echo", "%{target/*}", "%{profile/*}"];
 
     let mut looped = vec![config.as_str(), "-s", "loop"];
     looped.extend(words);
@@ -171,8 +171,8 @@ fn check_is_silent_and_still_requires_a_strategy() {
             "loop",
             "--",
             "echo",
-            "%{target.*}",
-            "%{profile.*}",
+            "%{target/*}",
+            "%{profile/*}",
         ]),
         "",
     );
@@ -182,8 +182,8 @@ fn check_is_silent_and_still_requires_a_strategy() {
             "--check",
             "--",
             "echo",
-            "%{target.*}",
-            "%{profile.*}",
+            "%{target/*}",
+            "%{profile/*}",
         ]),
         1,
         "-s loop",
@@ -195,7 +195,7 @@ fn invalid_templates_report_the_argument_and_offset() {
     let (_directory, config) = fixture("");
 
     assert_failure(
-        vai(&[&config, "--", "echo", "%{a..b}"]),
+        vai(&[&config, "--", "echo", "%{a//b}"]),
         1,
         "argument 1 at byte 4",
     );
@@ -206,12 +206,12 @@ fn invalid_values_report_the_path() {
     let (_directory, config) = fixture("[target.zz]\nname = 1\n");
 
     for arguments in [
-        vec![config.as_str(), "--", "%{target.*}"],
-        vec![config.as_str(), "--check", "--", "%{target.*}"],
-        vec![config.as_str(), "--exec", "--", "%{target.*}"],
-        vec![config.as_str(), "--json", "--", "%{target.*}"],
+        vec![config.as_str(), "--", "%{target/*}"],
+        vec![config.as_str(), "--check", "--", "%{target/*}"],
+        vec![config.as_str(), "--exec", "--", "%{target/*}"],
+        vec![config.as_str(), "--json", "--", "%{target/*}"],
     ] {
-        assert_failure(vai(&arguments), 1, "target.zz");
+        assert_failure(vai(&arguments), 1, "target/zz");
     }
 }
 
@@ -229,7 +229,7 @@ fn an_unquotable_value_prints_nothing() {
     fs::write(&config, r#"{"text":{"zz":"ok","aa":"a\u0000b"}}"#).unwrap();
 
     assert_failure(
-        vai(&[config.to_str().unwrap(), "--", "echo", "%{text.*}"]),
+        vai(&[config.to_str().unwrap(), "--", "echo", "%{text/*}"]),
         1,
         "shell syntax",
     );
@@ -339,7 +339,7 @@ fn exec_stops_at_the_first_nonzero_status() {
         "--",
         "sh",
         "-c",
-        "%{script.*}",
+        "%{script/*}",
     ]);
 
     assert_eq!(output.status.code(), Some(2), "{output:?}");
@@ -374,7 +374,7 @@ fn keep_going_runs_every_command_and_exits_with_the_first_failure() {
         "--",
         "sh",
         "-c",
-        "%{script.*}",
+        "%{script/*}",
     ]);
 
     assert_eq!(output.status.code(), Some(3), "{output:?}");
@@ -403,7 +403,7 @@ fn keep_going_continues_after_a_command_that_cannot_be_spawned() {
         "--exec",
         "--keep-going",
         "--",
-        "%{program.*}",
+        "%{program/*}",
         "%{arg}",
     ]);
 
@@ -415,7 +415,7 @@ fn keep_going_continues_after_a_command_that_cannot_be_spawned() {
 fn exec_echoes_each_command_to_stderr_before_running_it() {
     let (_directory, config) = fixture(TARGETS);
 
-    let output = vai(&[&config, "--exec", "--", "echo", "%{target.*}"]);
+    let output = vai(&[&config, "--exec", "--", "echo", "%{target/*}"]);
 
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
@@ -431,7 +431,7 @@ fn exec_echoes_each_command_to_stderr_before_running_it() {
 #[test]
 fn the_echo_matches_dry_run() {
     let (_directory, config) = fixture("text = [\"a b\", \"$HOME\", \"it's\"]\n");
-    let words = ["--", "echo", "%{text.*}"];
+    let words = ["--", "echo", "%{text/*}"];
 
     let mut exec = vec![config.as_str(), "--exec"];
     exec.extend(words);
@@ -459,7 +459,7 @@ fn exec_reports_a_missing_program() {
 #[test]
 fn dry_run_prints_the_exec_commands() {
     let (_directory, config) = fixture(TARGETS);
-    let words = ["--", "echo", "%{target.*}"];
+    let words = ["--", "echo", "%{target/*}"];
 
     let mut printed = vec![config.as_str()];
     printed.extend(words);
@@ -540,11 +540,11 @@ fn nothing_runs_when_a_later_placeholder_fails_to_expand() {
             "sh",
             "-c",
             &touch,
-            "%{script.*}",
+            "%{script/*}",
             "%{missing}",
         ]),
         1,
-        "missing key",
+        "no match",
     );
     assert!(!marker.exists());
 }
@@ -554,7 +554,7 @@ fn a_strategy_applies_to_exec_and_dry_run() {
     let (_directory, config) = fixture(
         "[target]\nzz = \"wasm\"\naa = \"gnu\"\n[profile]\naa = \"release\"\nzz = \"dev\"\n",
     );
-    let words = ["--", "echo", "%{target.*}", "%{profile.*}"];
+    let words = ["--", "echo", "%{target/*}", "%{profile/*}"];
 
     for (flags, expected) in [
         (
@@ -580,7 +580,7 @@ fn an_escaped_dot_names_a_key_that_contains_one() {
     fs::write(&config, r#"{"a.b":{"c":"hit"},"a":{"b":"miss"}}"#).unwrap();
 
     assert_stdout(
-        vai(&[config.to_str().unwrap(), "--", "echo", r"%{a\.b.c}"]),
+        vai(&[config.to_str().unwrap(), "--", "echo", r"%{a.b/c}"]),
         "echo hit\n",
     );
 }
@@ -628,7 +628,7 @@ fn jobs_runs_every_command_and_writes_one_log_each() {
             "sh",
             "-c",
             "echo out $0; echo err $0 >&2",
-            "%{target.*}",
+            "%{target/*}",
         ],
     );
 
@@ -762,7 +762,7 @@ fn jobs_stops_starting_commands_after_a_failure() {
             "--",
             "sh",
             "-c",
-            "%{script.*}",
+            "%{script/*}",
         ],
     );
 
@@ -788,7 +788,7 @@ fn jobs_with_keep_going_runs_everything() {
             "--",
             "sh",
             "-c",
-            "%{script.*}",
+            "%{script/*}",
         ],
     );
 
@@ -836,7 +836,7 @@ fn jobs_prints_plain_status_lines_without_a_terminal() {
             "sh",
             "-c",
             "echo tail-$0; exit $0",
-            "%{code.*}",
+            "%{code/*}",
         ],
     );
 
@@ -887,7 +887,7 @@ fn jobs_shows_only_the_last_lines_of_a_large_failed_log() {
 #[test]
 fn dry_run_ignores_jobs() {
     let (_directory, config) = fixture(TARGETS);
-    let words = ["--", "echo", "%{target.*}"];
+    let words = ["--", "echo", "%{target/*}"];
 
     let mut dry_run = vec![config.as_str(), "--exec", "-n"];
     dry_run.extend(words);
@@ -907,7 +907,25 @@ fn placeholders_that_differ_only_by_a_redundant_escape_share_an_axis() {
     for strategy in [&[][..], &["-s", "loop"], &["-s", "matrix"]] {
         let mut arguments = vec![config.as_str()];
         arguments.extend_from_slice(strategy);
-        arguments.extend(["--", "echo", "%{a.*}", r"%{\a.*}"]);
+        arguments.extend(["--", "echo", "%{a/*}", r"%{\a/*}"]);
         assert_stdout(vai(&arguments), "echo 1 1\necho 2 2\n");
     }
+}
+
+#[test]
+fn patterns_too_large_to_match_together_fail_cleanly() {
+    let (_directory, config) = fixture("");
+    let words: Vec<String> = (0..8)
+        .map(|index| format!("%{{k{index}/{}}}", "[!a]".repeat(30_000)))
+        .collect();
+    let mut arguments = vec![config.as_str(), "--", "echo"];
+    arguments.extend(words.iter().map(String::as_str));
+
+    let output = vai(&arguments);
+    assert!(output.stderr.len() < 200, "{} bytes", output.stderr.len());
+    assert_failure(
+        output,
+        1,
+        "the template's 8 patterns are too large to match together",
+    );
 }

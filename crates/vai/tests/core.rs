@@ -38,7 +38,7 @@ fn preserves_key_order_in_both_formats() {
     fs::write(&json_path, r#"{"opts":{"zeta":1,"alpha":2,"mid":3}}"#).unwrap();
 
     for path in [toml_path, json_path] {
-        let commands = expand_file(&path, &["%{opts.*}"]);
+        let commands = expand_file(&path, &["%{opts/*}"]);
         let values: Vec<_> = commands.into_iter().map(|command| command.argv()).collect();
         assert_eq!(values, [["1"], ["2"], ["3"]]);
     }
@@ -54,7 +54,7 @@ fn nested_toml_tables_keep_file_order() {
     )
     .unwrap();
 
-    let commands = expand_file(&path, &["%{target.*.name}"]);
+    let commands = expand_file(&path, &["%{target/*/name}"]);
     let values: Vec<_> = commands.into_iter().map(|command| command.argv()).collect();
 
     assert_eq!(values, [["wasm"], ["gnu"], ["msvc"]]);

@@ -29,12 +29,15 @@ cargo run -p vai -- params.toml -- echo '%{name}'
 
 One crate, `crates/vai`, with a library and the CLI binary. The library modules are:
 
-- **`pattern`** — the glob language of one pattern and `Pattern::parse`.
-  It stays free of `Value`, the filesystem, and clap.
+- **`pattern`** — `Pattern::parse`: splits on `/`, validates each segment and the
+  whole pattern with `globset`, and records which segments capture. It stays free of
+  `Value`, the filesystem, and clap, and keeps `globset` types out of its public API.
 - **`template`** — finding `%{...}` in words and interning equal patterns into
   slots. It stays free of `Value`, the filesystem, and clap.
-- **`lookup`** — one `Pattern` against one `Value`, returning matches with their
-  captures. It does not decide how axes combine.
+- **`lookup`** — every slot's `Pattern` against one `Value` in a single pre-order
+  walk, returning matches with their captures. `Matcher` holds the patterns with one
+  `GlobSet` built from them, so each path is tested once. It does not decide how
+  axes combine.
 - **`expand`** — slots, `Strategy`, and `Vec<Cmd>`. It stays free of clap and processes.
 - **`load`** — TOML or JSON into one ordered `serde_json::Value`.
 - **`command`** — `Cmd` and the conversion to `Command`.
@@ -69,7 +72,7 @@ Cmd ──▶ Command                         TryFrom
 |---|---|---|
 | Syntax | text → `Value` (`load_config`) | `ParseConfig` |
 | Template | words → `Template` (`Template::parse`; a body goes through `Pattern::parse`) | `TemplateError` |
-| Lookup | one `Pattern` against one `Value` | `LookupError` |
+| Lookup | the template's patterns against one `Value` (`find_all`) | `LookupError` |
 | Combine | slots and `Strategy` → `Vec<Cmd>` (`expand`) | `ExpandError` |
 | Process | `Cmd` → `Command` (`TryFrom`) | `MissingCommand` |
 
@@ -96,47 +99,52 @@ the body shifted to the word.
 A body is an optional selector followed by a pattern. `Template::parse` strips a
 leading `k:` or `v:` before `Pattern::parse`; `v:` and no prefix select the match's
 value, and `k:` renders the one key or index captured by its pattern. A `k:` pattern
-must have exactly one non-literal segment that is not `**`, checked at parse time
+must have exactly one non-literal segment and no `**`, checked at parse time
 (`KeyPatternWithoutWildcard`, `KeyPatternWithManyWildcards`, `KeyPatternWithGlobStar`).
 `\:` escapes the prefix. Equal patterns share one slot whatever their selectors.
 
-A pattern is segments separated by unescaped `.`. A segment is literal text, `*`, `?`,
-a `[abc]`/`[a-z]`/`[!a]` class, `{x,y}` alternation of piece sequences, and `\c`
-escapes. A segment that is exactly `**` spans zero or more levels; it is never
-trailing and never adjacent to another `**`. An unescaped `.` inside an alternation
-is a parse error, so alternatives stay within one segment.
+A pattern is a globset glob built with `literal_separator(true)` and
+`backslash_escape(true)`; `.` is an ordinary character. `Pattern::parse` splits the
+source on every `/`, so a `/` inside `[...]`, `{...}` or after `\` leaves a piece that
+fails to compile on its own (`PatternErrorKind::Glob`, at that segment's offset).
+Empty segments, a second `**`, and a trailing `**` are rejected. A segment is a
+literal when it has no unescaped `*?[{`, `**` when it is exactly `**`, and a wildcard
+otherwise. `tests/globset.rs` pins the globset behaviour these rules rely on.
 
-Only a segment that is exactly `*` or `**` applies to an array, and it matches
-elements by index. Every other segment, including a numeric literal, applies only to
-objects. A literal-only segment is a direct `get`; other segments walk children in
-file order. A match must end on a string, number, or bool; null or a container is an
-error. Before the first `**` a missing key, a wrong container, or an empty collection
-is an immediate error. After it these are non-matches, and a pattern that matched
-nothing reports the deepest failure as `NoMatch`. Matches are deduplicated by node, so
-overlapping `**` placements never repeat a value.
+`expand` first builds the `Matcher`. Building the `GlobSet` fails only when the
+combined regex exceeds globset's size limit (patterns hundreds of kilobytes long);
+that is `ExpandError::PatternsTooLarge`, whose message gives the pattern count, not
+the patterns. Lookup visits every node below the root in file order. A node's path is its keys and
+decimal array indices joined by `/`, so arrays are not special: `items/0` and
+`[0-9]` match elements. A path that does not match is skipped; a pattern with no
+matches is `NoMatch` at the root. A matched node must be a string, number, or bool
+(`NotScalar`), and no key on its path may contain a path separator
+(`SeparatorInKey`). Each node is visited once, so matches are in file order and never
+repeat.
 
-Each match carries captures, one per non-literal segment: the key or index it
-matched, or for `**` the list of segments it spanned. A single match is a constant,
-not a varying axis. Equal patterns are interned into one slot. Equality is over
-parsed segments, not source text: `a` and `\a` are equal, `{x,y}` and `{y,x}` are
-not. So the same pattern used twice is one axis; two different patterns are two
-axes even when their keys coincide.
+Each match carries captures, one per non-literal segment, taken by position from
+the matched path, which is exact because a pattern has at most one `**`. A capture is
+the list of path segments it spanned, so a zero-level `**` and an empty key differ;
+`k:` renders its one segment. A single match is a constant, not a varying
+axis. Equal patterns are interned into one slot. Equality compares the globs'
+regexes, not source text: `a` and `\a` are equal, `{x,y}` and `{y,x}` are not. So
+the same pattern used twice is one axis; two different patterns are two axes even
+when their keys coincide.
 
 Zero or one varying axis needs no strategy: one axis produces one command per
 match, and loop and matrix agree. Passing a strategy in that case does not change
 the result. Two or more varying axes require `Strategy`. `Loop` pairs axes whose
-capture lists are equal, with row order from the first axis; any difference,
-including an object axis against an array axis, is one `LoopMismatch`. `Matrix`
-crosses the value lists in template order, last axis varying fastest, and ignores
-captures. The product of the axis lengths is checked, and reserving the rows can
+capture lists are equal, with row order from the first axis; any difference is one
+`LoopMismatch`. `Matrix` crosses the value lists in template order, last axis
+varying fastest, and ignores captures. The product of the axis lengths is checked, and reserving the rows can
 fail; both are `MatrixTooLarge`.
 
 `Cmd` splits each argv into a program and its arguments, so a wildcard in the first
 word changes the program per command. An empty template is one command with no
 program: print emits one blank line, `--check` succeeds, and `--exec` and `-n` fail.
 
-Lookup errors carry the pattern and a `Location` (`builds.gnu.target`,
-`builds[0].target`) that formats lazily; the document root is an empty location.
+Lookup errors carry the pattern and a `Location` (`builds/gnu/target`,
+`builds/0/target`) that formats lazily; the document root is an empty location.
 Keep the fields of `Template`, `Pattern`, and `Cmd` private, and keep matches inside
 the crate exhaustive. Public error types are `#[non_exhaustive]`.
 

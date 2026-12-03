@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::command::Cmd;
 use crate::error::{Error, ExpandError};
-use crate::lookup::{self, Capture, Match};
+use crate::lookup::{Match, Matcher};
 use crate::template::{Part, Selector, Template};
 
 /// How two or more varying patterns are combined.
@@ -32,8 +32,9 @@ pub enum Strategy {
 /// # Errors
 ///
 /// Returns a lookup error when a placeholder does not select scalars, and an
-/// [`ExpandError`] when several varying patterns cannot be combined or
-/// there are too many commands to hold in memory.
+/// [`ExpandError`] when the patterns are too large to match together, several
+/// varying patterns cannot be combined, or there are too many commands to hold
+/// in memory.
 ///
 /// # Examples
 ///
@@ -42,7 +43,7 @@ pub enum Strategy {
 /// use vai::{Template, expand};
 ///
 /// let value = json!({"target": {"zz": "wasm32", "aa": "x86_64"}});
-/// let template = Template::parse(["cargo", "build", "--target", "%{target.*}"])?;
+/// let template = Template::parse(["cargo", "build", "--target", "%{target/*}"])?;
 /// let commands = expand(&value, &template, None)?;
 ///
 /// assert_eq!(commands[0].argv(), ["cargo", "build", "--target", "wasm32"]);
@@ -54,16 +55,18 @@ pub fn expand(
     template: &Template,
     strategy: Option<Strategy>,
 ) -> Result<Vec<Cmd>, Error> {
-    let slots = template
-        .placeholders()
+    let patterns = template.placeholders();
+    let matcher = Matcher::new(patterns).map_err(|_| ExpandError::PatternsTooLarge {
+        patterns: patterns.iter().map(ToString::to_string).collect(),
+    })?;
+    let slots: Vec<Slot> = patterns
         .iter()
-        .map(|pattern| {
-            lookup::find(value, pattern).map(|matches| Slot {
-                pattern: pattern.to_string(),
-                matches,
-            })
+        .zip(matcher.find_all(value)?)
+        .map(|(pattern, matches)| Slot {
+            pattern: pattern.to_string(),
+            matches,
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
     let rows = combine(&slots, strategy)?;
     Ok(rows
         .iter()
@@ -120,7 +123,7 @@ fn loop_axes(axes: &[(usize, &Slot)], blank: &Row) -> Result<Vec<Row>, ExpandErr
     let (first_slot, first) = axes[0];
     let mut others = Vec::with_capacity(axes.len() - 1);
     for &(slot, axis) in &axes[1..] {
-        let by_captures: HashMap<&[Capture], usize> = axis
+        let by_captures: HashMap<&[Vec<String>], usize> = axis
             .matches
             .iter()
             .enumerate()
@@ -193,7 +196,7 @@ fn render(template: &Template, slots: &[Slot], row: &Row) -> Cmd {
                         let found = &slots[*slot].matches[row[*slot]];
                         match selector {
                             Selector::Value => Cow::Borrowed(found.value.as_str()),
-                            Selector::Key => found.captures[0].label(),
+                            Selector::Key => Cow::Owned(found.captures[0].join("/")),
                         }
                     }
                 })
