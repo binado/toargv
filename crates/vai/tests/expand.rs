@@ -911,3 +911,9 @@ fn a_key_selector_renders_an_empty_key() {
         lines(&[&[""], &["y"]])
     );
 }
+
+#[test]
+fn a_negated_class_stays_inside_one_key() {
+    let value = json!({"a": {"b": "nested"}, "acb": "ok"});
+    assert_eq!(commands(value, &["%{a[!x]b}"]), lines(&[&["ok"]]));
+}

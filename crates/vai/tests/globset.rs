@@ -1,6 +1,6 @@
 //! The globset behaviour that `Pattern` and lookup rely on.
 
-use globset::{Glob, GlobBuilder};
+use globset::{Glob, GlobBuilder, GlobSetBuilder};
 
 fn glob(source: &str) -> Result<Glob, globset::Error> {
     GlobBuilder::new(source)
@@ -15,12 +15,31 @@ fn is_match(source: &str, path: &str) -> bool {
 
 #[test]
 fn single_segment_wildcards_never_cross_a_separator() {
-    for source in ["*", "?", "[!a]", "[^a]", "[a-z/]", "x*y", "{a,b*}"] {
-        assert!(!is_match(source, "x/y"), "{source}");
+    for (source, key) in [
+        ("a*b", "axyb"),
+        ("a?b", "acb"),
+        ("a[!x]b", "acb"),
+        ("a[^x]b", "acb"),
+        ("a[.-0]b", "a.b"),
+        ("a{x,*}b", "acb"),
+        ("a**b", "acb"),
+    ] {
         assert!(!is_match(source, "a/b"), "{source}");
+        assert!(is_match(source, key), "{source}");
     }
-    assert!(is_match("[!a]", "b"));
-    assert!(!is_match("[!a]", "/"));
+}
+
+#[test]
+fn negated_classes_do_not_match_a_separator_between_literals() {
+    let mut set = GlobSetBuilder::new();
+    for source in ["a[!x]b", "a[^x]b"] {
+        assert!(!is_match(source, "a/b"), "{source}");
+        assert!(is_match(source, "acb"), "{source}");
+        set.add(glob(source).unwrap());
+    }
+    let set = set.build().unwrap();
+    assert!(set.matches("a/b").is_empty());
+    assert_eq!(set.matches("acb"), [0, 1]);
 }
 
 #[test]
