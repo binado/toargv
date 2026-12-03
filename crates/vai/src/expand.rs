@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::command::Cmd;
 use crate::error::{Error, ExpandError};
-use crate::lookup::{self, Capture, Match};
+use crate::lookup::{self, Match};
 use crate::template::{Part, Selector, Template};
 
 /// How two or more varying patterns are combined.
@@ -42,7 +42,7 @@ pub enum Strategy {
 /// use vai::{Template, expand};
 ///
 /// let value = json!({"target": {"zz": "wasm32", "aa": "x86_64"}});
-/// let template = Template::parse(["cargo", "build", "--target", "%{target.*}"])?;
+/// let template = Template::parse(["cargo", "build", "--target", "%{target/*}"])?;
 /// let commands = expand(&value, &template, None)?;
 ///
 /// assert_eq!(commands[0].argv(), ["cargo", "build", "--target", "wasm32"]);
@@ -54,16 +54,15 @@ pub fn expand(
     template: &Template,
     strategy: Option<Strategy>,
 ) -> Result<Vec<Cmd>, Error> {
-    let slots = template
+    let slots: Vec<Slot> = template
         .placeholders()
         .iter()
-        .map(|pattern| {
-            lookup::find(value, pattern).map(|matches| Slot {
-                pattern: pattern.to_string(),
-                matches,
-            })
+        .zip(lookup::find_all(value, template.placeholders())?)
+        .map(|(pattern, matches)| Slot {
+            pattern: pattern.to_string(),
+            matches,
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
     let rows = combine(&slots, strategy)?;
     Ok(rows
         .iter()
@@ -120,7 +119,7 @@ fn loop_axes(axes: &[(usize, &Slot)], blank: &Row) -> Result<Vec<Row>, ExpandErr
     let (first_slot, first) = axes[0];
     let mut others = Vec::with_capacity(axes.len() - 1);
     for &(slot, axis) in &axes[1..] {
-        let by_captures: HashMap<&[Capture], usize> = axis
+        let by_captures: HashMap<&[String], usize> = axis
             .matches
             .iter()
             .enumerate()
@@ -193,7 +192,7 @@ fn render(template: &Template, slots: &[Slot], row: &Row) -> Cmd {
                         let found = &slots[*slot].matches[row[*slot]];
                         match selector {
                             Selector::Value => Cow::Borrowed(found.value.as_str()),
-                            Selector::Key => found.captures[0].label(),
+                            Selector::Key => Cow::Borrowed(found.captures[0].as_str()),
                         }
                     }
                 })
