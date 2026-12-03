@@ -35,7 +35,9 @@ One crate, `crates/vai`, with a library and the CLI binary. The library modules 
 - **`template`** — finding `%{...}` in words and interning equal patterns into
   slots. It stays free of `Value`, the filesystem, and clap.
 - **`lookup`** — every slot's `Pattern` against one `Value` in a single pre-order
-  walk, returning matches with their captures. It does not decide how axes combine.
+  walk, returning matches with their captures. Paths are tested with one `GlobSet`,
+  falling back to one matcher per pattern when the combined regex exceeds globset's
+  size limit. It does not decide how axes combine.
 - **`expand`** — slots, `Strategy`, and `Vec<Cmd>`. It stays free of clap and processes.
 - **`load`** — TOML or JSON into one ordered `serde_json::Value`.
 - **`command`** — `Cmd` and the conversion to `Command`.
@@ -199,6 +201,8 @@ argument leaves stdout empty.
 ## Testing conventions
 
 Tests are integration tests under `tests/`, not `#[cfg(test)]` modules in `src/`.
+The one exception is the unit test in `lookup.rs` that checks the `GlobSet` and
+per-pattern matchers give identical results; integration tests cannot select either.
 Pure tests cover parsing, lookup, and expansion through public APIs and assert error
 paths. CLI tests spawn the real binary with `env!("CARGO_BIN_EXE_vai")` and tempfile
 configs, covering argv boundaries, output, errors, exit statuses, and clap separation.
