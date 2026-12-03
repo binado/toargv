@@ -134,11 +134,11 @@ pub struct LookupError {
 }
 
 /// Why a pattern does not select scalars.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum LookupErrorKind {
     /// The pattern matched null, an object, or an array.
-    NotScalar,
+    NotScalar(Found),
     /// The pattern matched a path with a key that contains a path separator,
     /// which a pattern cannot tell apart from two keys.
     SeparatorInKey,
@@ -146,12 +146,73 @@ pub enum LookupErrorKind {
     NoMatch,
 }
 
-impl LookupErrorKind {
-    fn describe(self) -> &'static str {
+/// The non-scalar node a pattern matched.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Found {
+    /// A null value.
+    Null,
+    /// An array.
+    Array {
+        /// Number of elements.
+        len: usize,
+    },
+    /// An object or table.
+    Object {
+        /// Number of keys.
+        len: usize,
+        /// The first key in file order, if any.
+        first_key: Option<String>,
+    },
+}
+
+impl Found {
+    fn describe(&self) -> String {
         match self {
-            Self::NotScalar => "expected a string, number, or boolean",
-            Self::SeparatorInKey => "a key on this path contains a path separator",
-            Self::NoMatch => "no match",
+            Self::Null => "null".to_owned(),
+            Self::Array { len } => format!("an array of {len} {}", plural(*len, "element")),
+            Self::Object { len, .. } => format!("an object with {len} {}", plural(*len, "key")),
+        }
+    }
+
+    /// How to select the elements or values instead; none when empty.
+    fn help(&self, pattern: &str) -> Option<String> {
+        match self {
+            Self::Null | Self::Array { len: 0 } | Self::Object { len: 0, .. } => None,
+            Self::Array { .. } => Some(format!(
+                "use `%{{{pattern}/*}}` for each element, or `%{{{pattern}/0}}` for one"
+            )),
+            Self::Object { first_key, .. } => {
+                let each = format!("use `%{{{pattern}/*}}` for each value");
+                // A key with glob syntax would not select itself, so it is not suggested.
+                Some(match first_key.as_deref().filter(|key| is_bare(key)) {
+                    Some(key) => format!("{each}, or `%{{{pattern}/{key}}}` for one"),
+                    None => each,
+                })
+            }
+        }
+    }
+}
+
+fn plural(count: usize, noun: &str) -> String {
+    if count == 1 {
+        noun.to_owned()
+    } else {
+        format!("{noun}s")
+    }
+}
+
+impl LookupErrorKind {
+    fn describe(&self) -> String {
+        match self {
+            Self::NotScalar(found) => {
+                format!(
+                    "found {}, expected a string, number, or boolean",
+                    found.describe()
+                )
+            }
+            Self::SeparatorInKey => "a key on this path contains a path separator".to_owned(),
+            Self::NoMatch => "no match".to_owned(),
         }
     }
 }
@@ -192,12 +253,19 @@ fn is_bare(key: &str) -> bool {
 }
 
 fn lookup_message(pattern: &str, location: &Location, kind: &LookupErrorKind) -> String {
-    let kind = kind.describe();
-    if location.is_root() {
-        format!("invalid value for `%{{{pattern}}}`: {kind}")
+    let described = kind.describe();
+    let mut message = if location.is_root() {
+        format!("invalid value for `%{{{pattern}}}`: {described}")
     } else {
-        format!("invalid value at `{location}` for `%{{{pattern}}}`: {kind}")
+        format!("invalid value at `{location}` for `%{{{pattern}}}`: {described}")
+    };
+    if let LookupErrorKind::NotScalar(found) = kind
+        && let Some(help) = found.help(pattern)
+    {
+        message.push_str("\n  help: ");
+        message.push_str(&help);
     }
+    message
 }
 
 /// Varying patterns could not be combined.

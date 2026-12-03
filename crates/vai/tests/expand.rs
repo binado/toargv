@@ -1,5 +1,5 @@
 use serde_json::json;
-use vai::error::{ExpandError, LookupError, LookupErrorKind};
+use vai::error::{ExpandError, Found, LookupError, LookupErrorKind};
 use vai::{Error, Strategy, Template, expand};
 
 fn argv(
@@ -619,7 +619,7 @@ fn a_pattern_that_matches_nothing_is_an_error_at_the_root() {
     ] {
         let error = lookup_error(value, &[word]);
         assert_eq!(
-            (error.kind, loc(&error)),
+            (error.kind.clone(), loc(&error)),
             (LookupErrorKind::NoMatch, String::new()),
             "{word}"
         );
@@ -652,14 +652,17 @@ fn a_match_on_null_or_a_container_is_an_error_at_its_location() {
     ] {
         let error = lookup_error(value, &[word]);
         assert_eq!(
-            (error.kind, loc(&error)),
-            (LookupErrorKind::NotScalar, at.to_owned()),
+            (
+                matches!(error.kind, LookupErrorKind::NotScalar(_)),
+                loc(&error)
+            ),
+            (true, at.to_owned()),
             "{word}"
         );
     }
     assert_eq!(
         lookup_error(json!({"a": [null]}), &["%{a/*}"]).to_string(),
-        "invalid value at `a/0` for `%{a/*}`: expected a string, number, or boolean"
+        "invalid value at `a/0` for `%{a/*}`: found null, expected a string, number, or boolean"
     );
 }
 
@@ -777,8 +780,39 @@ fn escaped_prefixes_are_literal_keys() {
 fn key_selectors_require_scalar_terminal_values() {
     assert_eq!(
         lookup_error(json!({"items": {"a": {}}}), &["%{k:items/*}"]).kind,
-        LookupErrorKind::NotScalar
+        LookupErrorKind::NotScalar(Found::Object {
+            len: 0,
+            first_key: None
+        })
     );
+}
+
+#[test]
+fn matching_a_container_says_what_was_found_and_how_to_select_inside_it() {
+    for (value, word, expected) in [
+        (
+            json!({"hello": ["World", "Brazil"]}),
+            "%{hello}",
+            "invalid value at `hello` for `%{hello}`: found an array of 2 elements, expected a string, number, or boolean\n  help: use `%{hello/*}` for each element, or `%{hello/0}` for one",
+        ),
+        (
+            json!({"server": {"host": "h", "port": 1}}),
+            "%{server}",
+            "invalid value at `server` for `%{server}`: found an object with 2 keys, expected a string, number, or boolean\n  help: use `%{server/*}` for each value, or `%{server/host}` for one",
+        ),
+        (
+            json!({"server": {"a*": 1}}),
+            "%{server}",
+            "invalid value at `server` for `%{server}`: found an object with 1 key, expected a string, number, or boolean\n  help: use `%{server/*}` for each value",
+        ),
+        (
+            json!({"list": []}),
+            "%{list}",
+            "invalid value at `list` for `%{list}`: found an array of 0 elements, expected a string, number, or boolean",
+        ),
+    ] {
+        assert_eq!(lookup_error(value, &[word]).to_string(), expected, "{word}");
+    }
 }
 
 #[test]
