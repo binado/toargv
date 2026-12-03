@@ -180,13 +180,13 @@ impl Found {
         match self {
             Self::Null | Self::Array { len: 0 } | Self::Object { len: 0, .. } => None,
             Self::Array { .. } => Some(format!(
-                "use `%{{{pattern}/*}}` for each element, or `%{{{pattern}/0}}` for one"
+                "use `%{{{pattern}/*}}` for each element, or `%{{{pattern}/0}}` for the first"
             )),
             Self::Object { first_key, .. } => {
                 let each = format!("use `%{{{pattern}/*}}` for each value");
                 // A key with glob syntax would not select itself, so it is not suggested.
                 Some(match first_key.as_deref().filter(|key| is_bare(key)) {
-                    Some(key) => format!("{each}, or `%{{{pattern}/{key}}}` for one"),
+                    Some(key) => format!("{each}, or `%{{{pattern}/{key}}}` for the first"),
                     None => each,
                 })
             }

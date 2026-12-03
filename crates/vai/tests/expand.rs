@@ -793,12 +793,12 @@ fn matching_a_container_says_what_was_found_and_how_to_select_inside_it() {
         (
             json!({"hello": ["World", "Brazil"]}),
             "%{hello}",
-            "invalid value at `hello` for `%{hello}`: found an array of 2 elements, expected a string, number, or boolean\n  help: use `%{hello/*}` for each element, or `%{hello/0}` for one",
+            "invalid value at `hello` for `%{hello}`: found an array of 2 elements, expected a string, number, or boolean\n  help: use `%{hello/*}` for each element, or `%{hello/0}` for the first",
         ),
         (
             json!({"server": {"host": "h", "port": 1}}),
             "%{server}",
-            "invalid value at `server` for `%{server}`: found an object with 2 keys, expected a string, number, or boolean\n  help: use `%{server/*}` for each value, or `%{server/host}` for one",
+            "invalid value at `server` for `%{server}`: found an object with 2 keys, expected a string, number, or boolean\n  help: use `%{server/*}` for each value, or `%{server/host}` for the first",
         ),
         (
             json!({"server": {"a*": 1}}),
