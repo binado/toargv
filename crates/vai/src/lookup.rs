@@ -2,7 +2,7 @@
 //!
 //! This module does not decide how several matches combine.
 
-use globset::{Candidate, GlobMatcher};
+use globset::{Candidate, GlobSet, GlobSetBuilder};
 use serde_json::Value;
 
 use crate::error::{Location, LookupError, LookupErrorKind};
@@ -16,41 +16,56 @@ pub(crate) struct Match {
     pub(crate) value: String,
 }
 
-/// For each pattern, every scalar it selects in `root`, in file order. Each
-/// list is non-empty.
-///
-/// Every node below the root is a candidate path: its keys and decimal array
-/// indices joined by `/`. A node that matches must be a scalar, and no key on
-/// its path may contain a path separator.
-pub(crate) fn find_all(root: &Value, patterns: &[Pattern]) -> Result<Vec<Vec<Match>>, LookupError> {
-    let mut walk = Walk {
-        patterns,
-        matchers: patterns
-            .iter()
-            .map(|pattern| pattern.glob().compile_matcher())
-            .collect(),
-        path: Vec::new(),
-        matches: vec![Vec::new(); patterns.len()],
-    };
-    walk.children(root)?;
-    let Walk { matches, .. } = walk;
-    if let Some(empty) = matches.iter().position(Vec::is_empty) {
-        return Err(error(
-            &patterns[empty],
-            Vec::new(),
-            LookupErrorKind::NoMatch,
-        ));
+/// The template's patterns compiled into one [`GlobSet`], so each path is
+/// tested against all of them in one pass.
+pub(crate) struct Matcher<'a> {
+    patterns: &'a [Pattern],
+    set: GlobSet,
+}
+
+impl<'a> Matcher<'a> {
+    /// Fails when the combined regex exceeds globset's size limit, which only
+    /// patterns hundreds of kilobytes long reach.
+    pub(crate) fn new(patterns: &'a [Pattern]) -> Result<Self, globset::Error> {
+        let mut builder = GlobSetBuilder::new();
+        for pattern in patterns {
+            builder.add(pattern.glob().clone());
+        }
+        Ok(Self {
+            patterns,
+            set: builder.build()?,
+        })
     }
-    Ok(matches)
+
+    /// For each pattern, every scalar it selects in `root`, in file order. Each
+    /// list is non-empty.
+    ///
+    /// Every node below the root is a candidate path: its keys and decimal array
+    /// indices joined by `/`. A node that matches must be a scalar, and no key
+    /// on its path may contain a path separator.
+    pub(crate) fn find_all(&self, root: &Value) -> Result<Vec<Vec<Match>>, LookupError> {
+        let mut walk = Walk {
+            matcher: self,
+            hits: Vec::new(),
+            path: Vec::new(),
+            matches: vec![Vec::new(); self.patterns.len()],
+        };
+        walk.children(root)?;
+        let Walk { matches, .. } = walk;
+        if let Some(empty) = matches.iter().position(Vec::is_empty) {
+            return Err(error(
+                &self.patterns[empty],
+                Vec::new(),
+                LookupErrorKind::NoMatch,
+            ));
+        }
+        Ok(matches)
+    }
 }
 
 struct Walk<'a> {
-    patterns: &'a [Pattern],
-    /// One matcher per pattern, so each path is tested once per pattern. If
-    /// lookup is ever too slow, try a `globset::GlobSet`, which tests every
-    /// pattern in one pass. Its build can fail on globset's size limit even
-    /// when each glob compiled, so it needs a fallback to these matchers.
-    matchers: Vec<GlobMatcher>,
+    matcher: &'a Matcher<'a>,
+    hits: Vec<usize>,
     path: Vec<String>,
     matches: Vec<Vec<Match>>,
 }
@@ -82,11 +97,11 @@ impl Walk<'_> {
 
     fn test(&mut self, node: &Value) -> Result<(), LookupError> {
         let joined = self.path.join("/");
-        let candidate = Candidate::from_bytes(&joined);
-        for (slot, pattern) in self.patterns.iter().enumerate() {
-            if !self.matchers[slot].is_match_candidate(&candidate) {
-                continue;
-            }
+        self.matcher
+            .set
+            .matches_candidate_into(&Candidate::from_bytes(&joined), &mut self.hits);
+        for &slot in &self.hits {
+            let pattern = &self.matcher.patterns[slot];
             let fail = |kind| Err(error(pattern, self.path.clone(), kind));
             if self
                 .path

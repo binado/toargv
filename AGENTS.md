@@ -35,7 +35,9 @@ One crate, `crates/vai`, with a library and the CLI binary. The library modules 
 - **`template`** — finding `%{...}` in words and interning equal patterns into
   slots. It stays free of `Value`, the filesystem, and clap.
 - **`lookup`** — every slot's `Pattern` against one `Value` in a single pre-order
-  walk, returning matches with their captures. It does not decide how axes combine.
+  walk, returning matches with their captures. `Matcher` holds the patterns with one
+  `GlobSet` built from them, so each path is tested once. It does not decide how
+  axes combine.
 - **`expand`** — slots, `Strategy`, and `Vec<Cmd>`. It stays free of clap and processes.
 - **`load`** — TOML or JSON into one ordered `serde_json::Value`.
 - **`command`** — `Cmd` and the conversion to `Command`.
@@ -109,7 +111,10 @@ Empty segments, a second `**`, and a trailing `**` are rejected. A segment is a
 literal when it has no unescaped `*?[{`, `**` when it is exactly `**`, and a wildcard
 otherwise. `tests/globset.rs` pins the globset behaviour these rules rely on.
 
-Lookup visits every node below the root in file order. A node's path is its keys and
+`expand` first builds the `Matcher`. Building the `GlobSet` fails only when the
+combined regex exceeds globset's size limit (patterns hundreds of kilobytes long);
+that is `ExpandError::PatternsTooLarge`, whose message gives the pattern count, not
+the patterns. Lookup visits every node below the root in file order. A node's path is its keys and
 decimal array indices joined by `/`, so arrays are not special: `items/0` and
 `[0-9]` match elements. A path that does not match is skipped; a pattern with no
 matches is `NoMatch` at the root. A matched node must be a string, number, or bool

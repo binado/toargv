@@ -911,3 +911,21 @@ fn placeholders_that_differ_only_by_a_redundant_escape_share_an_axis() {
         assert_stdout(vai(&arguments), "echo 1 1\necho 2 2\n");
     }
 }
+
+#[test]
+fn patterns_too_large_to_match_together_fail_cleanly() {
+    let (_directory, config) = fixture("");
+    let words: Vec<String> = (0..8)
+        .map(|index| format!("%{{k{index}/{}}}", "[!a]".repeat(30_000)))
+        .collect();
+    let mut arguments = vec![config.as_str(), "--", "echo"];
+    arguments.extend(words.iter().map(String::as_str));
+
+    let output = vai(&arguments);
+    assert!(output.stderr.len() < 200, "{} bytes", output.stderr.len());
+    assert_failure(
+        output,
+        1,
+        "the template's 8 patterns are too large to match together",
+    );
+}

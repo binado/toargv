@@ -222,6 +222,14 @@ pub enum ExpandError {
         other: String,
     },
 
+    /// The patterns are too large to compile into one matcher. The message
+    /// gives only their count, since each may be very long.
+    #[error("the template's {} patterns are too large to match together", patterns.len())]
+    PatternsTooLarge {
+        /// Patterns, in template order.
+        patterns: Vec<String>,
+    },
+
     /// The command count of a `matrix` does not fit in memory.
     #[error("`matrix` of {} is too large to expand", pattern_list(patterns))]
     MatrixTooLarge {

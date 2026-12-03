@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::command::Cmd;
 use crate::error::{Error, ExpandError};
-use crate::lookup::{self, Match};
+use crate::lookup::{Match, Matcher};
 use crate::template::{Part, Selector, Template};
 
 /// How two or more varying patterns are combined.
@@ -32,8 +32,9 @@ pub enum Strategy {
 /// # Errors
 ///
 /// Returns a lookup error when a placeholder does not select scalars, and an
-/// [`ExpandError`] when several varying patterns cannot be combined or
-/// there are too many commands to hold in memory.
+/// [`ExpandError`] when the patterns are too large to match together, several
+/// varying patterns cannot be combined, or there are too many commands to hold
+/// in memory.
 ///
 /// # Examples
 ///
@@ -54,10 +55,13 @@ pub fn expand(
     template: &Template,
     strategy: Option<Strategy>,
 ) -> Result<Vec<Cmd>, Error> {
-    let slots: Vec<Slot> = template
-        .placeholders()
+    let patterns = template.placeholders();
+    let matcher = Matcher::new(patterns).map_err(|_| ExpandError::PatternsTooLarge {
+        patterns: patterns.iter().map(ToString::to_string).collect(),
+    })?;
+    let slots: Vec<Slot> = patterns
         .iter()
-        .zip(lookup::find_all(value, template.placeholders())?)
+        .zip(matcher.find_all(value)?)
         .map(|(pattern, matches)| Slot {
             pattern: pattern.to_string(),
             matches,

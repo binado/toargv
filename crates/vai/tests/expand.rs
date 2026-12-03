@@ -917,3 +917,22 @@ fn a_negated_class_stays_inside_one_key() {
     let value = json!({"a": {"b": "nested"}, "acb": "ok"});
     assert_eq!(commands(value, &["%{a[!x]b}"]), lines(&[&["ok"]]));
 }
+
+/// Distinct patterns that each compile alone but are too large to match
+/// together, each short enough to be one command-line argument.
+fn oversized_words() -> Vec<String> {
+    (0..8)
+        .map(|index| format!("%{{k{index}/{}}}", "[!a]".repeat(30_000)))
+        .collect()
+}
+
+#[test]
+fn patterns_too_large_to_match_together_are_an_expand_error() {
+    let words = oversized_words();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let ExpandError::PatternsTooLarge { patterns } = expand_error(json!({}), &words, None) else {
+        panic!("expected PatternsTooLarge");
+    };
+    assert_eq!(patterns.len(), 8);
+    assert!(patterns[0].starts_with("k0/[!a]"));
+}

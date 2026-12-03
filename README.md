@@ -103,6 +103,7 @@ echo 'Hello,' Brazil
 - Paths that do not match are skipped. `%{items/*/name}` gives no command for an item without `name`, and a pattern fails only when it matches nothing. Null or a container at the end of a match is an error.
 - A key that contains `/` (or `\` on Windows) cannot be told apart from two keys, so a match whose path goes through one is an error. Such keys elsewhere in the file are fine.
 - `matrix` fails when the number of commands does not fit in a `usize` or in memory, instead of wrapping or yielding none.
+- Patterns hundreds of kilobytes long can be too large for the glob matcher to compile; vai then stops with an error instead of matching.
 - Quoting is the caller's job. `*`, `?`, `[`, and `{a,b}` also mean something to the invoking shell, so single-quote a placeholder that contains them. Under zsh an unquoted `%{target/*}` stops with `no matches found`.
 - Printed output contains every selected value. Keep secrets out of it.
 
