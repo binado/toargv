@@ -5,7 +5,7 @@
 use globset::{Candidate, GlobSet, GlobSetBuilder};
 use serde_json::Value;
 
-use crate::error::{Location, LookupError, LookupErrorKind};
+use crate::error::{Found, Location, LookupError, LookupErrorKind};
 use crate::pattern::Pattern;
 
 /// One scalar a pattern selected, with the keys and indices that selected it.
@@ -114,8 +114,17 @@ impl Walk<'_> {
                 Value::String(text) => text.clone(),
                 Value::Number(number) => number.to_string(),
                 Value::Bool(boolean) => boolean.to_string(),
-                Value::Null | Value::Array(_) | Value::Object(_) => {
-                    return fail(LookupErrorKind::NotScalar);
+                Value::Null => return fail(LookupErrorKind::NotScalar(Found::Null)),
+                Value::Array(items) => {
+                    return fail(LookupErrorKind::NotScalar(Found::Array {
+                        len: items.len(),
+                    }));
+                }
+                Value::Object(map) => {
+                    return fail(LookupErrorKind::NotScalar(Found::Object {
+                        len: map.len(),
+                        first_key: map.keys().next().cloned(),
+                    }));
                 }
             };
             self.matches[slot].push(Match {
