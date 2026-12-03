@@ -891,3 +891,23 @@ fn loop_pairs_an_array_with_an_object_keyed_by_the_same_indices() {
         lines(&[&["b", "release"], &["a", "dev"]])
     );
 }
+
+#[test]
+fn a_zero_level_globstar_and_an_empty_key_are_different_captures() {
+    let value = json!({
+        "a": {"t": 1, "": {"t": 2}},
+        "b": {"t": 3, "": {"t": 4}}
+    });
+    assert_eq!(
+        argv(value, &["%{a/**/t}", "%{b/**/t}"], Some(Strategy::Loop)).unwrap(),
+        lines(&[&["1", "3"], &["2", "4"]])
+    );
+}
+
+#[test]
+fn a_key_selector_renders_an_empty_key() {
+    assert_eq!(
+        commands(json!({"": "x", "y": "z"}), &["%{k:*}"]),
+        lines(&[&[""], &["y"]])
+    );
+}

@@ -119,9 +119,10 @@ matches is `NoMatch` at the root. A matched node must be a string, number, or bo
 (`SeparatorInKey`). Each node is visited once, so matches are in file order and never
 repeat.
 
-Each match carries captures, one string per non-literal segment, taken by position
-from the matched path; a `**` captures the levels it spanned joined by `/`, which is
-exact because a pattern has at most one. A single match is a constant, not a varying
+Each match carries captures, one per non-literal segment, taken by position from
+the matched path, which is exact because a pattern has at most one `**`. A capture is
+the list of path segments it spanned, so a zero-level `**` and an empty key differ;
+`k:` renders its one segment. A single match is a constant, not a varying
 axis. Equal patterns are interned into one slot. Equality compares the globs'
 regexes, not source text: `a` and `\a` are equal, `{x,y}` and `{y,x}` are not. So
 the same pattern used twice is one axis; two different patterns are two axes even

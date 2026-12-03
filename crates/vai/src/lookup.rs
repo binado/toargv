@@ -11,8 +11,8 @@ use crate::pattern::Pattern;
 /// One scalar a pattern selected, with the keys and indices that selected it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Match {
-    /// One entry for each capturing segment of the pattern.
-    pub(crate) captures: Vec<String>,
+    /// The path segments matched by each capturing segment of the pattern.
+    pub(crate) captures: Vec<Vec<String>>,
     pub(crate) value: String,
 }
 

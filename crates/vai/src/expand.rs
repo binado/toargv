@@ -119,7 +119,7 @@ fn loop_axes(axes: &[(usize, &Slot)], blank: &Row) -> Result<Vec<Row>, ExpandErr
     let (first_slot, first) = axes[0];
     let mut others = Vec::with_capacity(axes.len() - 1);
     for &(slot, axis) in &axes[1..] {
-        let by_captures: HashMap<&[String], usize> = axis
+        let by_captures: HashMap<&[Vec<String>], usize> = axis
             .matches
             .iter()
             .enumerate()
@@ -192,7 +192,7 @@ fn render(template: &Template, slots: &[Slot], row: &Row) -> Cmd {
                         let found = &slots[*slot].matches[row[*slot]];
                         match selector {
                             Selector::Value => Cow::Borrowed(found.value.as_str()),
-                            Selector::Key => Cow::Borrowed(found.captures[0].as_str()),
+                            Selector::Key => Cow::Owned(found.captures[0].join("/")),
                         }
                     }
                 })

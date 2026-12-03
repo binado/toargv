@@ -144,9 +144,9 @@ impl Pattern {
             .filter(|segment| *segment != Segment::Literal)
     }
 
-    /// What each capturing segment matched in `path`, a path this pattern
-    /// matches. A `**` captures the levels it spanned, joined by `/`.
-    pub(crate) fn captures(&self, path: &[String]) -> Vec<String> {
+    /// The path segments each capturing segment matched in `path`, a path this
+    /// pattern matches: one for a wildcard, and the levels it spanned for `**`.
+    pub(crate) fn captures(&self, path: &[String]) -> Vec<Vec<String>> {
         let spanned = (path.len() + 1).saturating_sub(self.segments.len());
         let mut captures = Vec::new();
         let mut level = 0;
@@ -156,7 +156,7 @@ impl Pattern {
                 Segment::Literal | Segment::Wildcard => 1,
             };
             if *segment != Segment::Literal {
-                captures.push(path[level..level + width].join("/"));
+                captures.push(path[level..level + width].to_vec());
             }
             level += width;
         }
