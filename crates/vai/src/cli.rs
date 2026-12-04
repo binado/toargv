@@ -2,6 +2,8 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
+use vai::SourceName;
+use vai::error::SourceNameError;
 
 /// Parsed `vai` command-line arguments.
 #[derive(Debug, Parser)]
@@ -9,14 +11,22 @@ use clap::{Parser, ValueEnum};
     name = "vai",
     version,
     styles = crate::style::help(),
-    about = "Turn a TOML or JSON file into commands",
-    override_usage = "vai <CONFIG> [--json | --check | --exec [-n] [--keep-going] [-j <N> [--log-dir <DIR>]]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
+    about = "Turn TOML or JSON files into commands",
+    override_usage = "vai [-f [NAME=]PATH]... [--json | --check | --exec [-n] [--keep-going] [-j <N> [--log-dir <DIR>]]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
 )]
 pub struct Cli {
-    /// TOML or JSON parameter file, or `-` for standard input.
+    /// A TOML or JSON source, or `-` for standard input. Repeatable.
     ///
-    /// A .toml or .json extension names the format; otherwise it is read from the content.
-    pub config: PathBuf,
+    /// `-f NAME=PATH` names it for `%{NAME:pattern}`; otherwise it is named
+    /// `stdin` for `-` and `file` for a path. A .toml or .json extension names
+    /// the format; otherwise it is read from the content.
+    #[arg(
+        short = 'f',
+        long = "file",
+        value_name = "[NAME=]PATH",
+        value_parser = parse_file
+    )]
+    pub files: Vec<FileArg>,
 
     /// How to combine two or more varying patterns.
     #[arg(short = 's', long, value_enum, value_name = "STRATEGY")]
@@ -68,6 +78,49 @@ pub struct Cli {
     /// Command template. The first `--` ends vai's options.
     #[arg(last = true, value_name = "TEMPLATE")]
     pub template: Vec<String>,
+}
+
+/// One `--file`: the name placeholders use and where to read the document.
+#[derive(Clone, Debug)]
+pub struct FileArg {
+    /// The source name.
+    pub name: SourceName,
+    /// The path, or `-` for standard input.
+    pub path: PathBuf,
+}
+
+impl FileArg {
+    /// Whether the document comes from standard input.
+    pub fn is_stdin(&self) -> bool {
+        self.path.as_os_str() == "-"
+    }
+}
+
+/// Parses `NAME=PATH` when the text before the first `=` is a name, else the
+/// whole argument as a path.
+fn parse_file(argument: &str) -> Result<FileArg, String> {
+    let (name, path) = match argument.split_once('=') {
+        Some((name, path)) => match name.parse::<SourceName>() {
+            Ok(name) => (Some(name), path),
+            Err(error @ SourceNameError::Reserved) => return Err(error.to_string()),
+            Err(_) => (None, argument),
+        },
+        None => (None, argument),
+    };
+    if path.is_empty() {
+        return Err("expected a path after the name".to_owned());
+    }
+    let default = if path == "-" { "stdin" } else { "file" };
+    let name = match name {
+        Some(name) => name,
+        None => default
+            .parse()
+            .map_err(|error: SourceNameError| error.to_string())?,
+    };
+    Ok(FileArg {
+        name,
+        path: PathBuf::from(path),
+    })
 }
 
 /// How the command line asks to combine varying patterns.

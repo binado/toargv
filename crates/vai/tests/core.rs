@@ -3,7 +3,17 @@ use std::path::Path;
 use std::process::Command;
 
 use tempfile::tempdir;
-use vai::{Cmd, Error, Strategy, Template, expand, load_config, render_command, render_shell};
+use vai::{
+    Cmd, Error, SourceName, Strategy, Template, expand, load_config, render_command, render_shell,
+};
+
+fn file() -> Vec<SourceName> {
+    vec!["file".parse().unwrap()]
+}
+
+fn sources(value: &serde_json::Value) -> Vec<(SourceName, serde_json::Value)> {
+    vec![("file".parse().unwrap(), value.clone())]
+}
 
 fn shell(arguments: &[&str]) -> String {
     let owned: Vec<String> = arguments.iter().map(|value| value.to_string()).collect();
@@ -12,8 +22,8 @@ fn shell(arguments: &[&str]) -> String {
 
 fn expand_file(path: &Path, words: &[&str]) -> Vec<Cmd> {
     let value = load_config(path).unwrap();
-    let template = Template::parse(words).unwrap();
-    expand(&value, &template, None).unwrap()
+    let template = Template::parse(words, &file()).unwrap();
+    expand(&sources(&value), &template, None).unwrap()
 }
 
 #[test]
@@ -187,8 +197,8 @@ fn rejects_unknown_config_extensions() {
 fn a_command_splits_off_the_program_and_renders_what_it_would_run() {
     let value = load_config_from("name = \"a b\"\n");
     let command = expand(
-        &value,
-        &Template::parse(["prog", "sub", "%{name}"]).unwrap(),
+        &sources(&value),
+        &Template::parse(["prog", "sub", "%{name}"], &file()).unwrap(),
         Some(Strategy::Loop),
     )
     .unwrap()

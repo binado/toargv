@@ -1,6 +1,6 @@
 # vai
 
-`vai` turns a TOML or JSON file into commands.
+`vai` turns TOML or JSON files, and inline lists, into commands.
 
 ## Installation
 
@@ -25,17 +25,17 @@ gnu = "release"
 Print one command per target, or pair each target with the profile of the same name:
 
 ```console
-$ vai params.toml -- cargo build --target '%{target/*}'
+$ vai -f params.toml -- cargo build --target '%{target/*}'
 cargo build --target wasm32-unknown-unknown
 cargo build --target x86_64-unknown-linux-gnu
-$ vai params.toml -s loop -- cargo build --target '%{target/*}' --profile '%{profile/*}'
+$ vai -f params.toml -s loop -- cargo build --target '%{target/*}' --profile '%{profile/*}'
 cargo build --target wasm32-unknown-unknown --profile dev
 cargo build --target x86_64-unknown-linux-gnu --profile release
-$ vai params.toml --exec -s loop -- cargo build --target '%{target/*}' --profile '%{profile/*}'
+$ vai -f params.toml --exec -s loop -- cargo build --target '%{target/*}' --profile '%{profile/*}'
 ```
 
 ```text
-vai <CONFIG> [--json | --check | --exec [-n] [--keep-going] [-j N [--progress] [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
+vai [-f [NAME=]PATH]... [--json | --check | --exec [-n] [--keep-going] [-j N [--progress] [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 Run `vai --help` for the options.
@@ -43,7 +43,7 @@ Run `vai --help` for the options.
 Use `--json` for machine-readable output. Each inner array starts with the program and contains one string per argument. An empty template produces `[[]]`.
 
 ```console
-$ vai params.toml --json -- cargo build --target '%{target/*}'
+$ vai -f params.toml --json -- cargo build --target '%{target/*}'
 [["cargo","build","--target","wasm32-unknown-unknown"],["cargo","build","--target","x86_64-unknown-linux-gnu"]]
 ```
 
@@ -76,28 +76,55 @@ hello = ["World", "Brazil"]
 ```
 
 ```console
-$ vai hello.toml -- echo Hello, '%{hello/*}'
+$ vai -f hello.toml -- echo Hello, '%{hello/*}'
 echo 'Hello,' World
 echo 'Hello,' Brazil
 ```
+
+## Sources
+
+`-f PATH` (`--file`) declares a document to select from, and can be repeated. A plain path is named `file`, and `-` (standard input) is named `stdin`; `-f NAME=PATH` gives another name. A name starts with a letter or `_` and continues with letters, digits, `_` or `-`; `lit` is reserved. A path whose text before the first `=` is a name is split there, so write `./a=b.toml` for a file named `a=b.toml`. Each source is one complete document, and every declared source is read, even if no placeholder uses it. Names must be unique, and standard input can be given once.
+
+`%{name:pattern}` selects from the source `name`. With exactly one source, `%{pattern}` selects from it; with none or several, the name is required. Escape a literal colon as `\:`, as in `%{a\:b}`.
+
+```console
+$ vai -f a=linux.toml -f b=mac.json -s loop -- diff '%{a:out/*}' '%{b:out/*}'
+```
+
+The same pattern against two sources is two axes. `loop` pairs them by the keys their wildcards matched, so the two files may list the targets in different orders.
+
+## Inline lists
+
+`%{lit:{fmt,clippy}}` gives the values `fmt` and `clippy` without a file. Groups expand the way a shell expands braces: `%{lit:{a,b}-{x,y}}` is the four values `a-x`, `a-y`, `b-x`, `b-y`, one axis, and groups nest. A list without a group, as in `%{lit:fmt}`, is one value. Alternatives go inside braces: a bare `,` is an error, and `*`, `?` and `[` are errors because there is nothing to match. `\` escapes the next character. `|key` cannot be used on a list.
+
+```console
+$ vai -- cargo '%{lit:{fmt,clippy}}'
+cargo fmt
+cargo clippy
+$ vai -- echo '%{lit:{fmt,clippy}}' '%{lit:{fmt,clippy}}.log'
+echo fmt fmt.log
+echo clippy clippy.log
+```
+
+Equal lists, with the same values in the same order, share one axis. A list value is its own label under `--jobs`.
 
 `%%{` is a literal `%{`. Everything else outside a placeholder, braces and backslashes included, is literal, so JSON arguments need no escaping.
 
 ## Features
 
-- The file is data. Each template word stays one argument.
+- Files are data. Each template word stays one argument.
 - A pattern that matches once is repeated on every command. All placeholders with the same pattern share one axis. Patterns are the same when they compile to the same glob, so an escape that does not change the meaning is ignored: `%{a/*}` and `%{\a/*}` share one axis, but `%{a/\*}` (the key named `*`) does not. Different globs that happen to select the same keys, such as `{x,y}` and `{y,x}`, are different patterns.
 - One varying axis needs no flag and produces one command per match, in file order. Two or more require `-s loop` or `-s matrix`.
-- `loop` pairs axes by what their wildcard segments matched: the same keys or indices, and for `**` the same levels it spanned. An array and an object keyed `"0"`, `"1"`, … pair by index. `%{out/lib-*}` and `%{out/bin-*}` do not pair, because `lib-a` and `bin-a` are different keys. The first axis sets the row order.
+- `loop` pairs axes by what their wildcard segments matched: the same keys or indices, and for `**` the same levels it spanned. An array and an object keyed `"0"`, `"1"`, … pair by index. `%{out/lib-*}` and `%{out/bin-*}` do not pair, because `lib-a` and `bin-a` are different keys. The first document axis sets the row order. Inline lists have no keys, so they pair by position with that order and must have the same length; with only lists, the first list sets the order.
 - `matrix` crosses the axes in template order. The last axis varies fastest, and matches are combined regardless of their captured keys or indices.
 - The first template word is the program. The first `--` ends vai's options; a later `--` is an ordinary template word.
 - Programs are spawned directly, without a shell, in template order. Printed output is shell-quoted, one line per command. `-n` prints the commands `--exec` would run.
 - `--exec` prints each command to standard error, in the same form as `-n`, before running it. It stops at the first nonzero status and exits with it. `--keep-going` runs every command, including after one that cannot be spawned, and then exits with the status of the first one that failed (1 for a spawn failure).
-- `--jobs N` (`-j N`) runs up to N commands at once and streams their output live. Each line is prefixed with the command's label, such as `[World]`: the keys or indices that the varying placeholders matched (several are joined with `,`, repeats dropped, so a `loop` over equal keys gives `[gnu]`). With no varying placeholder there is a single command and no prefix. Stdout lines go to stdout and stderr lines to stderr, and lines of different commands never split each other. A line longer than 64 KiB is shown in pieces, one prefixed line each. A command's output ends when its stdout and stderr close, so a background process that inherits them keeps the command's slot busy until it exits; redirect its output (`server >/dev/null 2>&1 &`) to avoid that. Standard input is closed. Nothing is written to disk unless you pass `--log-dir DIR` or set `$VAI_LOG_DIR`: then each command's raw, unprefixed output also goes to its own file under `<DIR>/<UTC time>/`, numbered in command order and starting with the command line, and vai prints `logs: <DIR>/<UTC time>/`. Without `--jobs`, `--log-dir` and `$VAI_LOG_DIR` are ignored. After a failure, counted from the moment the failed command exits, no new command starts and running ones finish; vai then prints one `✗ <command> (<status>)` line per failed command to stderr. "First failure" means the first to finish, and with `--keep-going` vai exits with its status. On unix each command runs in its own process group. Ctrl-C, SIGTERM or SIGHUP stops new commands, sends SIGTERM to every running command's process group (so grandchildren are reached too), waits up to 5 seconds, then sends SIGKILL to what is left, and vai exits with status 130. A second signal sends SIGKILL at once and exits. A command in its own process group that opens `/dev/tty` is stopped by SIGTTIN; `--jobs` already closes standard input and pipes the output, so this is rare.
+- `--jobs N` (`-j N`) runs up to N commands at once and streams their output live. Each line is prefixed with the command's label, such as `[World]`: the keys or indices that the varying placeholders matched, or the value of an inline list (several are joined with `,`, repeats dropped, so a `loop` over equal keys gives `[gnu]`). With no varying placeholder there is a single command and no prefix. Stdout lines go to stdout and stderr lines to stderr, and lines of different commands never split each other. A line longer than 64 KiB is shown in pieces, one prefixed line each. A command's output ends when its stdout and stderr close, so a background process that inherits them keeps the command's slot busy until it exits; redirect its output (`server >/dev/null 2>&1 &`) to avoid that. Standard input is closed. Nothing is written to disk unless you pass `--log-dir DIR` or set `$VAI_LOG_DIR`: then each command's raw, unprefixed output also goes to its own file under `<DIR>/<UTC time>/`, numbered in command order and starting with the command line, and vai prints `logs: <DIR>/<UTC time>/`. Without `--jobs`, `--log-dir` and `$VAI_LOG_DIR` are ignored. After a failure, counted from the moment the failed command exits, no new command starts and running ones finish; vai then prints one `✗ <command> (<status>)` line per failed command to stderr. "First failure" means the first to finish, and with `--keep-going` vai exits with its status. On unix each command runs in its own process group. Ctrl-C, SIGTERM or SIGHUP stops new commands, sends SIGTERM to every running command's process group (so grandchildren are reached too), waits up to 5 seconds, then sends SIGKILL to what is left, and vai exits with status 130. A second signal sends SIGKILL at once and exits. A command in its own process group that opens `/dev/tty` is stopped by SIGTTIN; `--jobs` already closes standard input and pipes the output, so this is rare.
 - `--progress` (with `--jobs`) replaces the streamed output with a spinner per running command, which becomes ✓ or ✗ with its elapsed time; without a terminal one plain line is printed per finished command. Output is not shown: it goes to the logs when `--log-dir` or `$VAI_LOG_DIR` is set, and vai then repeats the last lines of each failed log. Without a log directory the output is discarded, vai warns about it on stderr before starting, and after a failure it suggests rerunning with `--log-dir`.
 - `-n` prints the same lines with or without `--jobs`.
 - Errors, warnings, failure lines, and `--help` are colored when the stream is a terminal. Set `NO_COLOR` (or `CLICOLOR=0`) to turn the colors off; output that is piped or redirected is never colored.
-- `-` reads standard input. A `.toml` or `.json` extension names the format, and any other extension is an error. Standard input and paths without an extension, such as `<(generator)`, are read by content: a document starting with `{` is JSON, one starting with `[` is JSON if it parses as JSON and TOML otherwise, and anything else is TOML.
+- `-f -` reads standard input. A `.toml` or `.json` extension names the format, and any other extension is an error. Standard input and paths without an extension, such as `<(generator)`, are read by content: a document starting with `{` is JSON, one starting with `[` is JSON if it parses as JSON and TOML otherwise, and anything else is TOML.
 
 ## Caveats
 

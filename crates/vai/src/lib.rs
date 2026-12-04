@@ -1,7 +1,8 @@
 //! Turn a TOML or JSON value into commands.
 //!
-//! [`load_config`] reads one document. [`Template::parse`] reads the command
-//! shape from words that follow `--`. [`expand()`] resolves placeholders and
+//! [`load_config`] reads one document per source. [`Template::parse`] reads
+//! the command shape from words that follow `--`, given the [`SourceName`]s.
+//! [`expand()`] resolves placeholders against the documents and
 //! returns one [`Cmd`] per command. A `Cmd` becomes the process to run, or the
 //! line to print with [`render_shell`] and [`render_command`].
 #![warn(missing_docs)]
@@ -12,11 +13,14 @@ pub mod command;
 pub mod error;
 /// Placeholder combination.
 pub mod expand;
+mod list;
 /// Configuration loading.
 pub mod load;
 mod lookup;
 /// The glob language inside a placeholder.
 pub mod pattern;
+/// Names that select a document.
+pub mod source;
 /// Finding placeholders in template words.
 pub mod template;
 
@@ -27,6 +31,7 @@ pub use command::Cmd;
 pub use error::Error;
 pub use expand::{Strategy, expand};
 pub use load::load_config;
+pub use source::SourceName;
 pub use template::Template;
 
 /// Renders an argument vector as shell syntax that preserves argument

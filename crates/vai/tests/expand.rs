@@ -1,14 +1,22 @@
 use serde_json::json;
 use vai::error::{ExpandError, Found, LookupError, LookupErrorKind};
-use vai::{Error, Strategy, Template, expand};
+use vai::{Error, SourceName, Strategy, Template, expand};
+
+fn file() -> Vec<SourceName> {
+    vec!["file".parse().unwrap()]
+}
+
+fn sources(value: &serde_json::Value) -> Vec<(SourceName, serde_json::Value)> {
+    vec![("file".parse().unwrap(), value.clone())]
+}
 
 fn argv(
     value: serde_json::Value,
     words: &[&str],
     strategy: Option<Strategy>,
 ) -> Result<Vec<Vec<String>>, Error> {
-    let template = Template::parse(words).unwrap();
-    expand(&value, &template, strategy)
+    let template = Template::parse(words, &file()).unwrap();
+    expand(&sources(&value), &template, strategy)
         .map(|commands| commands.into_iter().map(|command| command.argv()).collect())
 }
 
@@ -158,8 +166,8 @@ fn a_prefixed_placeholder_stays_one_argument() {
 #[test]
 fn a_star_can_change_the_program() {
     let commands = expand(
-        &json!({"cmd": {"zz": "echo", "aa": "printf"}}),
-        &Template::parse(["%{cmd/*}", "run"]).unwrap(),
+        &sources(&json!({"cmd": {"zz": "echo", "aa": "printf"}})),
+        &Template::parse(["%{cmd/*}", "run"], &file()).unwrap(),
         None,
     )
     .unwrap();
@@ -172,8 +180,8 @@ fn a_star_can_change_the_program() {
 #[test]
 fn an_empty_template_has_no_program() {
     let command = expand(
-        &json!({}),
-        &Template::parse(Vec::<&str>::new()).unwrap(),
+        &[],
+        &Template::parse(Vec::<&str>::new(), &file()).unwrap(),
         None,
     )
     .unwrap()
@@ -626,7 +634,7 @@ fn a_pattern_that_matches_nothing_is_an_error_at_the_root() {
     }
     assert_eq!(
         lookup_error(json!({}), &["%{name}"]).to_string(),
-        "invalid value for `%{name}`: no match"
+        "invalid value for `%{name}` in `file`: no match"
     );
 }
 
@@ -662,7 +670,7 @@ fn a_match_on_null_or_a_container_is_an_error_at_its_location() {
     }
     assert_eq!(
         lookup_error(json!({"a": [null]}), &["%{a/*}"]).to_string(),
-        "invalid value at `a/0` for `%{a/*}`: found null, expected a string, number, or boolean"
+        "invalid value at `file:a/0` for `%{a/*}`: found null, expected a string, number, or boolean"
     );
 }
 
@@ -770,7 +778,7 @@ fn an_escaped_bar_is_a_literal_key() {
     assert_eq!(
         commands(
             json!({"a|key": "bar", "k:name": "colon"}),
-            &[r"%{a\|key}", "%{k:name}"]
+            &[r"%{a\|key}", r"%{k\:name}"]
         ),
         lines(&[&["bar", "colon"]])
     );
@@ -793,22 +801,22 @@ fn matching_a_container_says_what_was_found_and_how_to_select_inside_it() {
         (
             json!({"hello": ["World", "Brazil"]}),
             "%{hello}",
-            "invalid value at `hello` for `%{hello}`: found an array of 2 elements, expected a string, number, or boolean\n  help: use `%{hello/*}` for each element, or `%{hello/0}` for the first",
+            "invalid value at `file:hello` for `%{hello}`: found an array of 2 elements, expected a string, number, or boolean\n  help: use `%{hello/*}` for each element, or `%{hello/0}` for the first",
         ),
         (
             json!({"server": {"host": "h", "port": 1}}),
             "%{server}",
-            "invalid value at `server` for `%{server}`: found an object with 2 keys, expected a string, number, or boolean\n  help: use `%{server/*}` for each value, or `%{server/host}` for the first",
+            "invalid value at `file:server` for `%{server}`: found an object with 2 keys, expected a string, number, or boolean\n  help: use `%{server/*}` for each value, or `%{server/host}` for the first",
         ),
         (
             json!({"server": {"a*": 1}}),
             "%{server}",
-            "invalid value at `server` for `%{server}`: found an object with 1 key, expected a string, number, or boolean\n  help: use `%{server/*}` for each value",
+            "invalid value at `file:server` for `%{server}`: found an object with 1 key, expected a string, number, or boolean\n  help: use `%{server/*}` for each value",
         ),
         (
             json!({"list": []}),
             "%{list}",
-            "invalid value at `list` for `%{list}`: found an array of 0 elements, expected a string, number, or boolean",
+            "invalid value at `file:list` for `%{list}`: found an array of 0 elements, expected a string, number, or boolean",
         ),
     ] {
         assert_eq!(lookup_error(value, &[word]).to_string(), expected, "{word}");
@@ -816,11 +824,11 @@ fn matching_a_container_says_what_was_found_and_how_to_select_inside_it() {
 }
 
 #[test]
-fn other_colons_are_ordinary_key_characters() {
+fn escaped_colons_are_ordinary_key_characters() {
     assert_eq!(
         commands(
             json!({"a:b": "x", "K:x": "y", "key": {"c": "z"}}),
-            &["%{a:b}", "%{K:x}", "%{key/c}"]
+            &[r"%{a\:b}", r"%{file:K\:x}", "%{file:key/c}"]
         ),
         lines(&[&["x", "y", "z"]])
     );
@@ -976,8 +984,8 @@ fn labels(
     words: &[&str],
     strategy: Option<Strategy>,
 ) -> Vec<Option<String>> {
-    let template = Template::parse(words).unwrap();
-    expand(&value, &template, strategy)
+    let template = Template::parse(words, &file()).unwrap();
+    expand(&sources(&value), &template, strategy)
         .unwrap()
         .iter()
         .map(|command| command.label().map(str::to_owned))
@@ -1018,4 +1026,164 @@ fn label_of_a_matrix_joins_the_axes_with_commas() {
         labels(value, &["%{a/*}", "%{b/*}"], Some(Strategy::Matrix)),
         ["x,p", "x,q", "y,p", "y,q"].map(|label| Some(label.to_owned()))
     );
+}
+
+fn named(
+    documents: &[(&str, serde_json::Value)],
+    words: &[&str],
+    strategy: Option<Strategy>,
+) -> Result<Vec<Vec<String>>, Error> {
+    let sources: Vec<(SourceName, serde_json::Value)> = documents
+        .iter()
+        .map(|(name, value)| (name.parse().unwrap(), value.clone()))
+        .collect();
+    let names: Vec<SourceName> = sources.iter().map(|(name, _)| name.clone()).collect();
+    let template = Template::parse(words, &names).unwrap();
+    expand(&sources, &template, strategy)
+        .map(|commands| commands.into_iter().map(|command| command.argv()).collect())
+}
+
+#[test]
+fn an_inline_list_needs_no_source() {
+    assert_eq!(
+        named(&[], &["cargo", "%{lit:{fmt,clippy}}"], None).unwrap(),
+        lines(&[&["cargo", "fmt"], &["cargo", "clippy"]])
+    );
+}
+
+#[test]
+fn equal_inline_lists_share_an_axis() {
+    assert_eq!(
+        named(
+            &[],
+            &["echo", "%{lit:{fmt,clippy}}", "%{lit:{fmt,clippy}}.log"],
+            None
+        )
+        .unwrap(),
+        lines(&[
+            &["echo", "fmt", "fmt.log"],
+            &["echo", "clippy", "clippy.log"]
+        ])
+    );
+    assert!(matches!(
+        named(&[], &["%{lit:{a,b}}", "%{lit:{b,a}}"], None),
+        Err(Error::Expand(ExpandError::StrategyRequired { .. }))
+    ));
+}
+
+#[test]
+fn an_inline_list_expands_groups_like_shell_braces() {
+    assert_eq!(
+        named(&[], &[r"%{lit:{a,b}-{x,{y,z\,}}}"], None).unwrap(),
+        lines(&[&["a-x"], &["a-y"], &["a-z,"], &["b-x"], &["b-y"], &["b-z,"]])
+    );
+    assert_eq!(
+        named(&[], &["%{lit:only}", "%{lit:}"], None).unwrap(),
+        lines(&[&["only", ""]])
+    );
+}
+
+#[test]
+fn the_same_pattern_on_two_sources_is_two_axes() {
+    let a = json!({"t": {"x": "a1", "y": "a2"}});
+    let b = json!({"t": {"x": "b1", "y": "b2"}});
+    let documents = [("a", a), ("b", b)];
+    let words = ["%{a:t/*}", "%{b:t/*}"];
+
+    assert!(matches!(
+        named(&documents, &words, None),
+        Err(Error::Expand(ExpandError::StrategyRequired { .. }))
+    ));
+    assert_eq!(
+        named(&documents, &words, Some(Strategy::Loop)).unwrap(),
+        lines(&[&["a1", "b1"], &["a2", "b2"]])
+    );
+}
+
+#[test]
+fn loop_pairs_documents_by_key_and_lists_by_position() {
+    let a = json!({"targets": {"linux": "a-linux", "mac": "a-mac"}});
+    let b = json!({"targets": {"mac": "b-mac", "linux": "b-linux"}});
+    let documents = [("a", a), ("b", b)];
+
+    assert_eq!(
+        named(
+            &documents,
+            &["%{lit:{fast,slow}}", "%{a:targets/*}", "%{b:targets/*}"],
+            Some(Strategy::Loop)
+        )
+        .unwrap(),
+        lines(&[&["fast", "a-linux", "b-linux"], &["slow", "a-mac", "b-mac"]])
+    );
+    match named(
+        &documents,
+        &["%{lit:{fast,slow,extra}}", "%{a:targets/*}"],
+        Some(Strategy::Loop),
+    ) {
+        Err(Error::Expand(ExpandError::LoopMismatch { first, other })) => {
+            assert_eq!(
+                (first.as_str(), other.as_str()),
+                ("a:targets/*", "lit:{fast,slow,extra}")
+            );
+        }
+        other => panic!("expected a loop mismatch, got {other:?}"),
+    }
+}
+
+#[test]
+fn loop_pairs_lists_by_position_without_a_document() {
+    assert_eq!(
+        named(&[], &["%{lit:{a,b}}", "%{lit:{x,y}}"], Some(Strategy::Loop)).unwrap(),
+        lines(&[&["a", "x"], &["b", "y"]])
+    );
+    assert_eq!(
+        named(
+            &[],
+            &["%{lit:{a,b}}", "%{lit:{x,y}}"],
+            Some(Strategy::Matrix)
+        )
+        .unwrap(),
+        lines(&[&["a", "x"], &["a", "y"], &["b", "x"], &["b", "y"]])
+    );
+}
+
+#[test]
+fn a_list_value_is_its_own_label() {
+    let sources: Vec<(SourceName, serde_json::Value)> =
+        vec![("a".parse().unwrap(), json!({"t": {"linux": 1, "mac": 2}}))];
+    let names = ["a".parse().unwrap()];
+    let template = Template::parse(["%{lit:{fast,slow}}", "%{t/*}"], &names).unwrap();
+    let labels: Vec<_> = expand(&sources, &template, Some(Strategy::Loop))
+        .unwrap()
+        .iter()
+        .map(|command| command.label().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        labels,
+        [Some("fast,linux".to_owned()), Some("slow,mac".to_owned())]
+    );
+}
+
+#[test]
+fn lookup_errors_name_the_source() {
+    let error = named(
+        &[("a", json!({"x": 1})), ("b", json!({"y": {}}))],
+        &["%{a:x}", "%{b:y}"],
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid value at `b:y` for `%{b:y}`: found an object with 0 keys, expected a string, number, or boolean"
+    );
+}
+
+#[test]
+fn a_source_missing_from_expand_is_an_error() {
+    let names = ["a".parse().unwrap()];
+    let template = Template::parse(["%{a:x}"], &names).unwrap();
+    assert!(matches!(
+        expand(&[], &template, None),
+        Err(Error::Expand(ExpandError::UnknownSource(name))) if name == "a"
+    ));
 }

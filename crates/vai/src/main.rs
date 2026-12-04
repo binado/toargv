@@ -10,9 +10,9 @@ use std::process::{self, Command, ExitStatus};
 use std::os::unix::process::ExitStatusExt;
 
 use clap::Parser;
-use cli::{Cli, Mode};
+use cli::{Cli, FileArg, Mode};
 use exec::Outcome;
-use vai::{Cmd, Template, expand, load_config, render_command, render_shell};
+use vai::{Cmd, SourceName, Template, expand, load_config, render_command, render_shell};
 
 /// The shell convention for termination by SIGINT.
 const INTERRUPTED: i32 = 130;
@@ -32,9 +32,10 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<Outcome, vai::Error> {
-    let value = load_config(&cli.config)?;
-    let template = Template::parse(&cli.template)?;
-    let commands = expand(&value, &template, cli.strategy.map(Into::into))?;
+    let sources = load_sources(&cli.files)?;
+    let names: Vec<SourceName> = sources.iter().map(|(name, _)| name.clone()).collect();
+    let template = Template::parse(&cli.template, &names)?;
+    let commands = expand(&sources, &template, cli.strategy.map(Into::into))?;
 
     match cli.mode() {
         Mode::Check => Ok(Outcome::Success),
@@ -67,6 +68,25 @@ fn run(cli: Cli) -> Result<Outcome, vai::Error> {
             None => exec::run_sequential(&commands, &options),
         },
     }
+}
+
+/// Checks the names and standard input, then loads every source in order.
+fn load_sources(files: &[FileArg]) -> Result<Vec<(SourceName, serde_json::Value)>, vai::Error> {
+    if files.iter().filter(|file| file.is_stdin()).count() > 1 {
+        return Err(vai::Error::StdinTwice);
+    }
+    for (index, file) in files.iter().enumerate() {
+        if files[..index]
+            .iter()
+            .any(|earlier| earlier.name == file.name)
+        {
+            return Err(vai::Error::DuplicateSource(file.name.to_string()));
+        }
+    }
+    files
+        .iter()
+        .map(|file| Ok((file.name.clone(), load_config(&file.path)?)))
+        .collect()
 }
 
 /// Renders every line before writing any, so a later failure leaves stdout empty.

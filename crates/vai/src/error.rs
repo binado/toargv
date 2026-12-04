@@ -71,6 +71,14 @@ pub enum Error {
     #[error(transparent)]
     MissingCommand(#[from] MissingCommand),
 
+    /// Two `--file` options give the same source name.
+    #[error("source `{0}` is given more than once; name each file with `-f NAME=PATH`")]
+    DuplicateSource(String),
+
+    /// Standard input is given as more than one source.
+    #[error("standard input can be read only once, but `-` is given more than once")]
+    StdinTwice,
+
     /// An argument cannot be represented as safe shell syntax.
     #[error("argument cannot be represented in shell syntax: {0:?}")]
     Unquotable(String),
@@ -99,6 +107,30 @@ pub enum TemplateErrorKind {
     /// The placeholder body is not a valid pattern.
     #[error("{0}")]
     Pattern(PatternErrorKind),
+    /// A `name:` prefix names no declared source.
+    #[error("unknown source `{0}`; declare it with `-f {0}=PATH`, or write a literal `:` as `\\:`")]
+    UnknownSource(String),
+    /// The text before an unescaped `:` is not a source name.
+    #[error("`{0}` is not a source name; write a literal `:` as `\\:`")]
+    InvalidSourceName(String),
+    /// A placeholder names no source, and there is not exactly one to default to.
+    #[error("{}", missing_source(*declared))]
+    MissingSource {
+        /// How many sources were declared.
+        declared: usize,
+    },
+    /// An inline list contains a glob wildcard, which has nothing to match.
+    #[error("an inline list cannot use `*`, `?` or `[`; escape it with `\\` or name a source")]
+    ListWildcard,
+    /// An inline list has a `,` outside a `{...}` group.
+    #[error("inline list alternatives go inside braces, as in `%{{lit:{{a,b}}}}`")]
+    ListCommaOutsideGroup,
+    /// An inline list expands to more values than fit in memory.
+    #[error("inline list is too large to expand")]
+    ListTooLarge,
+    /// `|key` on an inline list, whose values have no keys.
+    #[error("`|key` needs a document pattern; inline list values have no keys")]
+    KeyOnList,
     /// The text after an unescaped `|` is not `key`.
     #[error("unknown modifier `|{0}`: the only modifier is `|key`; write a literal `|` as `\\|`")]
     UnknownModifier(String),
@@ -115,11 +147,36 @@ pub enum TemplateErrorKind {
     KeyPatternWithGlobStar,
 }
 
+fn missing_source(declared: usize) -> String {
+    if declared == 0 {
+        "no source to select from: pass `-f PATH`, or use `%{lit:{a,b}}` for inline values"
+            .to_owned()
+    } else {
+        format!("{declared} sources are declared: name one, as in `%{{name:pattern}}`")
+    }
+}
+
+/// A source name given to `--file` is not usable.
+#[derive(Clone, Debug, Eq, PartialEq, Error)]
+#[non_exhaustive]
+pub enum SourceNameError {
+    /// The name is not an ASCII letter or `_` followed by letters, digits, `_` or `-`.
+    #[error(
+        "`{0}` is not a source name: use letters, digits, `_` and `-`, starting with a letter or `_`"
+    )]
+    Invalid(String),
+    /// The name is `lit`, which selects inline lists.
+    #[error("`lit` is reserved for inline lists")]
+    Reserved,
+}
+
 /// A placeholder does not select a string, number, or boolean.
 #[derive(Clone, Debug, Eq, PartialEq, Error)]
 #[non_exhaustive]
-#[error("{}", lookup_message(pattern, location, kind))]
+#[error("{}", lookup_message(source_name, pattern, location, kind))]
 pub struct LookupError {
+    /// The source whose document was searched.
+    pub source_name: String,
     /// The placeholder pattern, as written.
     pub pattern: String,
     /// Where in the document the walk failed.
@@ -247,12 +304,17 @@ fn is_bare(key: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
-fn lookup_message(pattern: &str, location: &Location, kind: &LookupErrorKind) -> String {
+fn lookup_message(
+    source: &str,
+    pattern: &str,
+    location: &Location,
+    kind: &LookupErrorKind,
+) -> String {
     let described = kind.describe();
     let mut message = if location.is_root() {
-        format!("invalid value for `%{{{pattern}}}`: {described}")
+        format!("invalid value for `%{{{pattern}}}` in `{source}`: {described}")
     } else {
-        format!("invalid value at `{location}` for `%{{{pattern}}}`: {described}")
+        format!("invalid value at `{source}:{location}` for `%{{{pattern}}}`: {described}")
     };
     if let LookupErrorKind::NotScalar(found) = kind
         && let Some(help) = found.help(pattern)
@@ -292,6 +354,10 @@ pub enum ExpandError {
         /// Patterns, in template order.
         patterns: Vec<String>,
     },
+
+    /// A placeholder selects a source that was not passed to `expand`.
+    #[error("no document for source `{0}`")]
+    UnknownSource(String),
 
     /// The command count of a `matrix` does not fit in memory.
     #[error("`matrix` of {} is too large to expand", pattern_list(patterns))]

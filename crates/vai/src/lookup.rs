@@ -1,4 +1,4 @@
-//! Matches placeholder patterns against one value.
+//! Matches the placeholder patterns of one source against its value.
 //!
 //! This module does not decide how several matches combine.
 
@@ -16,24 +16,32 @@ pub(crate) struct Match {
     pub(crate) value: String,
 }
 
-/// The template's patterns compiled into one [`GlobSet`], so each path is
+/// One pattern to match, with the text that names it in errors.
+pub(crate) struct Named<'a> {
+    pub(crate) pattern: &'a Pattern,
+    pub(crate) written: String,
+}
+
+/// The patterns of one source compiled into one [`GlobSet`], so each path is
 /// tested against all of them in one pass.
 pub(crate) struct Matcher<'a> {
-    patterns: &'a [Pattern],
+    source: &'a str,
+    patterns: Vec<Named<'a>>,
     set: GlobSet,
 }
 
 impl<'a> Matcher<'a> {
     /// Fails when the combined regex exceeds globset's size limit, which only
     /// patterns hundreds of kilobytes long reach.
-    pub(crate) fn new(patterns: &'a [Pattern]) -> Result<Self, globset::Error> {
+    pub(crate) fn new(source: &'a str, patterns: Vec<Named<'a>>) -> Result<Self, globset::Error> {
         let mut builder = GlobSetBuilder::new();
-        for pattern in patterns {
-            builder.add(pattern.glob().clone());
+        for named in &patterns {
+            builder.add(named.pattern.glob().clone());
         }
         Ok(Self {
-            patterns,
+            source,
             set: builder.build()?,
+            patterns,
         })
     }
 
@@ -53,11 +61,7 @@ impl<'a> Matcher<'a> {
         walk.children(root)?;
         let Walk { matches, .. } = walk;
         if let Some(empty) = matches.iter().position(Vec::is_empty) {
-            return Err(error(
-                &self.patterns[empty],
-                Vec::new(),
-                LookupErrorKind::NoMatch,
-            ));
+            return Err(self.error(empty, Vec::new(), LookupErrorKind::NoMatch));
         }
         Ok(matches)
     }
@@ -101,8 +105,8 @@ impl Walk<'_> {
             .set
             .matches_candidate_into(&Candidate::from_bytes(&joined), &mut self.hits);
         for &slot in &self.hits {
-            let pattern = &self.matcher.patterns[slot];
-            let fail = |kind| Err(error(pattern, self.path.clone(), kind));
+            let pattern = self.matcher.patterns[slot].pattern;
+            let fail = |kind| Err(self.matcher.error(slot, self.path.clone(), kind));
             if self
                 .path
                 .iter()
@@ -136,10 +140,13 @@ impl Walk<'_> {
     }
 }
 
-fn error(pattern: &Pattern, path: Vec<String>, kind: LookupErrorKind) -> LookupError {
-    LookupError {
-        pattern: pattern.to_string(),
-        location: Location(path),
-        kind,
+impl Matcher<'_> {
+    fn error(&self, slot: usize, path: Vec<String>, kind: LookupErrorKind) -> LookupError {
+        LookupError {
+            source_name: self.source.to_owned(),
+            pattern: self.patterns[slot].written.clone(),
+            location: Location(path),
+            kind,
+        }
     }
 }
