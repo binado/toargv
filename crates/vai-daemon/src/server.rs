@@ -236,6 +236,12 @@ fn lock(path: &Path) -> Result<Flock<File>, DaemonError> {
     })
 }
 
+/// Whether a wait is over for a job in `state`: it is final, or stale and
+/// waiting for someone to resubmit it.
+fn settled(state: JobState) -> bool {
+    state.is_final() || state == JobState::Stale
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -480,7 +486,7 @@ impl Daemon {
         };
         let all_final = async {
             for mut receiver in receivers {
-                let _ = receiver.wait_for(|state| state.is_final()).await;
+                let _ = receiver.wait_for(|state| settled(*state)).await;
             }
         };
         match wait.timeout() {
@@ -490,7 +496,7 @@ impl Daemon {
             None => all_final.await,
         }
         let jobs = self.lock().records(&ids);
-        let timed_out = jobs.iter().any(|job| !job.state().is_final());
+        let timed_out = jobs.iter().any(|job| !settled(job.state()));
         Ok(Response::Waited { jobs, timed_out })
     }
 

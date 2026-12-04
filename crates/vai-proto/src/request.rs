@@ -165,7 +165,8 @@ impl Status {
     }
 }
 
-/// Jobs to wait for.
+/// Jobs to wait for. A wait ends when every job is final or stale, since a
+/// stale job only changes when it is resubmitted.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Wait {
     targets: Vec<Target>,
@@ -173,7 +174,7 @@ pub struct Wait {
 }
 
 impl Wait {
-    /// Waits, without a time limit, until every job of `targets` is final.
+    /// Waits, without a time limit, until every job of `targets` is final or stale.
     pub fn new(targets: Vec<Target>) -> Self {
         Self {
             targets,

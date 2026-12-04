@@ -35,7 +35,7 @@ pub enum Response {
     Waited {
         /// Their records, as they are when the wait ended.
         jobs: Vec<JobRecord>,
-        /// Whether the wait ran out before every job was final.
+        /// Whether the wait ran out before every job was final or stale.
         timed_out: bool,
     },
     /// The jobs being cancelled. Queued and stale jobs are already
