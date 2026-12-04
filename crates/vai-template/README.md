@@ -14,11 +14,14 @@ Disable the default `load` feature to drop the TOML dependency and `load_config`
 
 ```rust
 use serde_json::json;
-use vai_template::{Strategy, Template, expand};
+use vai_template::{Expander, Strategy, Template};
 
 let value = json!({"target": {"zz": "wasm32", "aa": "x86_64"}});
 let template = Template::parse(["cargo", "%{build,test}", "--target", "%{file:target/*}"])?;
-let rows = expand(Some(&value), &template, Some(Strategy::Matrix))?;
+let rows = Expander::new(&template)
+    .source(&value)
+    .strategy(Strategy::Matrix)
+    .expand()?;
 
 assert_eq!(rows[0].words(), ["cargo", "build", "--target", "wasm32"]);
 assert_eq!(rows[3].words(), ["cargo", "test", "--target", "x86_64"]);

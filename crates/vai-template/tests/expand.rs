@@ -1,6 +1,6 @@
 use serde_json::json;
 use vai_template::error::{ExpandError, Found, LookupError, LookupErrorKind};
-use vai_template::{Error, Strategy, Template, expand};
+use vai_template::{Error, Expander, Strategy, Template};
 
 fn argv(
     value: serde_json::Value,
@@ -8,12 +8,16 @@ fn argv(
     strategy: Option<Strategy>,
 ) -> Result<Vec<Vec<String>>, Error> {
     let template = Template::parse(words).unwrap();
-    expand(Some(&value), &template, strategy).map(|commands| {
-        commands
-            .into_iter()
-            .map(|command| command.words().to_vec())
-            .collect()
-    })
+    Expander::new(&template)
+        .source(&value)
+        .strategy(strategy)
+        .expand()
+        .map(|commands| {
+            commands
+                .into_iter()
+                .map(|command| command.words().to_vec())
+                .collect()
+        })
 }
 
 fn commands(value: serde_json::Value, words: &[&str]) -> Vec<Vec<String>> {
@@ -166,12 +170,10 @@ fn a_prefixed_placeholder_stays_one_argument() {
 
 #[test]
 fn a_star_can_change_the_program() {
-    let commands = expand(
-        Some(&json!({"cmd": {"zz": "echo", "aa": "printf"}})),
-        &Template::parse(["%{file:cmd/*}", "run"]).unwrap(),
-        None,
-    )
-    .unwrap();
+    let commands = Expander::new(&Template::parse(["%{file:cmd/*}", "run"]).unwrap())
+        .source(&json!({"cmd": {"zz": "echo", "aa": "printf"}}))
+        .expand()
+        .unwrap();
 
     assert_eq!(commands[0].words(), ["echo", "run"]);
     assert_eq!(commands[1].words(), ["printf", "run"]);
@@ -179,7 +181,8 @@ fn a_star_can_change_the_program() {
 
 #[test]
 fn an_empty_template_has_no_words() {
-    let command = expand(None, &Template::parse(Vec::<&str>::new()).unwrap(), None)
+    let command = Expander::new(&Template::parse(Vec::<&str>::new()).unwrap())
+        .expand()
         .unwrap()
         .pop()
         .unwrap();
@@ -1020,7 +1023,10 @@ fn varying(
     strategy: Option<Strategy>,
 ) -> Vec<Vec<Vec<String>>> {
     let template = Template::parse(words).unwrap();
-    expand(Some(&value), &template, strategy)
+    Expander::new(&template)
+        .source(&value)
+        .strategy(strategy)
+        .expand()
         .unwrap()
         .iter()
         .map(|expansion| expansion.varying().to_vec())
@@ -1097,12 +1103,15 @@ fn varying_keeps_each_capture_of_a_multi_wildcard_pattern() {
 
 fn without_file(words: &[&str], strategy: Option<Strategy>) -> Result<Vec<Vec<String>>, Error> {
     let template = Template::parse(words).unwrap();
-    expand(None, &template, strategy).map(|commands| {
-        commands
-            .into_iter()
-            .map(|command| command.words().to_vec())
-            .collect()
-    })
+    Expander::new(&template)
+        .strategy(strategy)
+        .expand()
+        .map(|commands| {
+            commands
+                .into_iter()
+                .map(|command| command.words().to_vec())
+                .collect()
+        })
 }
 
 #[test]
@@ -1117,7 +1126,7 @@ fn an_inline_list_needs_no_file() {
 fn a_file_placeholder_without_a_file_is_an_error() {
     assert!(matches!(
         without_file(&["%{a,b}", "%{file:x}"], None),
-        Err(Error::Expand(ExpandError::MissingFile { pattern })) if pattern == "file:x"
+        Err(Error::Expand(ExpandError::MissingSource { pattern })) if pattern == "file:x"
     ));
 }
 

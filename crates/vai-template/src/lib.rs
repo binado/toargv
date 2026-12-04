@@ -1,7 +1,7 @@
 //! Expand placeholders over a TOML or JSON value and inline lists.
 //!
 //! [`load_config`] reads the optional document. [`Template::parse`] reads the
-//! template from its words. [`expand()`] resolves placeholders and returns one
+//! template from its words. [`Expander`] resolves placeholders and returns one
 //! [`Expansion`] per combination of values.
 #![warn(missing_docs)]
 
@@ -22,7 +22,7 @@ pub mod pattern;
 pub mod template;
 
 pub use error::Error;
-pub use expand::{Strategy, expand};
+pub use expand::{Expander, Strategy};
 pub use expansion::Expansion;
 #[cfg(feature = "load")]
 pub use load::load_config;

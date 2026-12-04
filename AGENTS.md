@@ -57,7 +57,8 @@ enables `toml`) gates `load_config`; the rest builds without it. Modules:
   walk, returning matches with their captures. `Matcher` holds the patterns with one
   `GlobSet` built from them, so each path is tested once. It does not decide how
   axes combine.
-- **`expand`** — slots, `Strategy`, and `Vec<Expansion>`.
+- **`expand`** — `Expander` (a builder over a `Template` with an optional `source` and
+  `strategy`), slots, `Strategy`, and `Vec<Expansion>`.
 - **`expansion`** — `Expansion`: the expanded `words()` and `varying()`, one entry per
   varying placeholder in template order (a `file:` axis lists what each wildcard
   captured, a list axis its value). Turning that into a label is the caller's job.
@@ -119,7 +120,7 @@ standard input and process substitution; do not add behavior specific to one too
 ```text
 text ──▶ Value                          load_config
 words ─▶ Template                       Template::parse
-Option<Value> + Template + Strategy ─▶ Vec<Expansion> expand
+Template + Option<Value> + Option<Strategy> ─▶ Vec<Expansion> Expander::expand
 Expansion ──▶ Job                       job::job (CLI)
 ```
 
@@ -131,7 +132,7 @@ Expansion ──▶ Job                       job::job (CLI)
 | Syntax | text → `Value` (`load_config`) | `ParseConfig` |
 | Template | words → `Template` (`Template::parse`; a body goes through `Pattern::parse`) | `TemplateError` |
 | Lookup | the template's patterns against one `Value` (`find_all`) | `LookupError` |
-| Combine | slots and `Strategy` → `Vec<Expansion>` (`expand`) | `ExpandError` |
+| Combine | slots and `Strategy` → `Vec<Expansion>` (`Expander::expand`) | `ExpandError` |
 | Process | `Expansion` → `Job` (CLI) | `MissingCommand`, `Unquotable` |
 
 Everything downstream of loading operates on `serde_json::Value`, including TOML
@@ -183,8 +184,8 @@ Empty segments, a second `**`, and a trailing `**` are rejected. A segment is a
 literal when it has no unescaped `*?[{`, `**` when it is exactly `**`, and a wildcard
 otherwise. `tests/globset.rs` pins the globset behaviour these rules rely on.
 
-`expand` turns list slots into matches without captures, then builds the `Matcher`
-from the `file:` patterns; with patterns and no file it is `ExpandError::MissingFile`.
+`Expander::expand` turns list slots into matches without captures, then builds the `Matcher`
+from the `file:` patterns; with patterns and no source it is `ExpandError::MissingSource`.
 Building the `GlobSet` fails only when the
 combined regex exceeds globset's size limit (patterns hundreds of kilobytes long);
 that is `ExpandError::PatternsTooLarge`, whose message gives the pattern count, not
