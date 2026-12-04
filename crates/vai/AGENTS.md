@@ -12,7 +12,7 @@ at most one complete document; merging and overrides are out of scope.
 - **`execute`** — `-j`: builds the jobs, picks the observer, installs the `ctrlc`
   handler (first signal `terminate`, second `kill` and exit 130), runs, and prints the
   failure report.
-- **`ui`** — observers and reports: `Stream` (holds a command's output until it finishes, then writes it under one lock), `Progress` (indicatif), and
+- **`ui`** — observers and reports: `Stream` (holds a command's output in temporary files until it finishes, then writes it under one lock), `Progress` (indicatif), and
   `report_failures`/`tail`.
 - **`style`** — colors of messages on stderr and of `--help`. Every style goes through
   `console` with `for_stderr`, so `NO_COLOR` and non-terminals get plain text.
@@ -63,7 +63,7 @@ with no words: print emits one blank line, `--check` succeeds, and `-j` and `-n`
   drift apart. `job::job` renders
   the words with `render_shell` first, so a NUL value fails `-n` and `-j` before
   anything runs.
-- **Parallel mode** groups output through the `Stream` observer: it holds each command's lines until `Finished`, then writes them unprefixed under one
+- **Parallel mode** groups output through the `Stream` observer: it holds each command's lines in an unnamed `tempfile` per stream until `Finished`, then writes them unprefixed under one
   shared lock, stdout lines to stdout and stderr lines to stderr, so lines never split
   each other. At the end one `✗ <line> (<status>)`, or
   `✗ <line>: <error>` when it could not run, per failed command goes to stderr.

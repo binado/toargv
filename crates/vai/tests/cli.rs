@@ -875,6 +875,39 @@ fn jobs_group_each_commands_output_until_it_finishes() {
     assert_eq!(err, ["a-err", "b-err"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn jobs_hold_large_output_whole_and_contiguous() {
+    let (directory, config) = fixture("[n]\na = \"a\"\nb = \"b\"\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "-j",
+            "2",
+            "--",
+            "sh",
+            "-c",
+            "head -c 5000000 /dev/zero | tr '\\0' $0 | fold -w 99",
+            "%{file:n/*}",
+        ],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    let out = lines(&output.stdout);
+    assert_eq!(out.iter().map(String::len).sum::<usize>(), 10_000_000);
+    let (first, second) = out.split_at(out.len() / 2);
+    for half in [first, second] {
+        let letter = &half[0][..1];
+        assert!(
+            half.iter()
+                .all(|line| line.bytes().all(|b| b == letter.as_bytes()[0]))
+        );
+    }
+    assert_ne!(first[0], second[0]);
+}
+
 #[test]
 fn log_dir_is_ignored_without_jobs() {
     let (_directory, config) = fixture("");
