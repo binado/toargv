@@ -59,7 +59,7 @@ pub struct Cli {
     /// Show a spinner per command instead of streaming output (--jobs only).
     ///
     /// Output is not shown: it goes to the logs given by --log-dir, else it is discarded.
-    #[arg(long, requires = "jobs", conflicts_with = "check")]
+    #[arg(long, short = 'p', requires = "jobs", conflicts_with = "check")]
     pub progress: bool,
 
     /// Also write each command's raw output under this directory (--jobs only).
