@@ -18,9 +18,7 @@ argv, processes and clap.
   `GlobSet`, so each path is tested once. It does not decide how axes combine.
 - **`expand`** — `Expander` (a builder over a `Template` with an optional `source` and
   `strategy`), slots, `Strategy`, and `Vec<Expansion>`.
-- **`expansion`** — `Expansion`: the expanded `words()` and `varying()`, one entry per
-  varying placeholder in template order (a `file:` axis lists what each wildcard
-  captured, a list axis its value). Turning that into a label is the caller's job.
+- **`expansion`** — `Expansion`: the expanded `words()`.
 - **`load`** — the optional TOML or JSON file into one ordered `serde_json::Value`.
 
 ## Pipeline and errors

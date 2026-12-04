@@ -44,20 +44,19 @@ pub struct Cli {
 
     /// Run the commands, up to N at once.
     ///
-    /// `-j 1` runs them one at a time in your terminal. With more, or with --progress,
-    /// each output line is prefixed with its label.
+    /// `-j 1` runs them one at a time; the output has the same form for every N.
     #[arg(short = 'j', long, value_name = "N")]
     pub jobs: Option<NonZeroUsize>,
 
-    /// Show a spinner per command instead of streaming output (--jobs only).
+    /// Show a spinner per command instead of its output (--jobs only).
     ///
     /// Output is not shown: it goes to the logs given by --log-dir, else it is discarded.
     #[arg(long, short = 'p', requires = "jobs", conflicts_with = "check")]
     pub progress: bool,
 
-    /// Also write each command's raw output under this directory (-j above 1 or --progress).
+    /// Also write each command's raw output under this directory (-j only).
     ///
-    /// Passing the flag without them is an error; the environment variable is ignored
+    /// Passing the flag without -j is an error; the environment variable is ignored
     /// there, so it never makes an unrelated invocation fail.
     #[arg(long, value_name = "DIR", env = "VAI_LOG_DIR")]
     pub log_dir: Option<PathBuf>,
@@ -103,10 +102,43 @@ pub enum Mode {
 /// How [`Mode::Run`] runs the commands.
 #[derive(Debug)]
 pub struct Run {
-    /// What the runner does.
-    pub options: Options,
-    /// Show spinners instead of streaming the output.
-    pub progress: bool,
+    workers: NonZeroUsize,
+    keep_going: bool,
+    progress: bool,
+    log_dir: Option<PathBuf>,
+    cancel: Cancel,
+}
+
+impl Run {
+    /// The runner's options, sharing this run's [`Cancel`].
+    pub fn options(&self) -> Options {
+        Options {
+            workers: self.workers,
+            keep_going: self.keep_going,
+            capture: if self.progress {
+                Capture::Log
+            } else {
+                Capture::Lines
+            },
+            log_dir: self.log_dir.clone(),
+            cancel: self.cancel.clone(),
+        }
+    }
+
+    /// Show spinners instead of the commands' output.
+    pub fn progress(&self) -> bool {
+        self.progress
+    }
+
+    /// Whether each command's output is also written to a log file.
+    pub fn logs(&self) -> bool {
+        self.log_dir.is_some()
+    }
+
+    /// Ends the run from another thread.
+    pub fn cancel(&self) -> &Cancel {
+        &self.cancel
+    }
 }
 
 impl Cli {
@@ -116,20 +148,12 @@ impl Cli {
         let matches = command.clone().get_matches();
         let cli = Self::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
         let explicit_log_dir = matches.value_source("log_dir") == Some(ValueSource::CommandLine);
-        if explicit_log_dir && !cli.runs_in_parallel() {
+        if explicit_log_dir && cli.jobs.is_none() {
             command
-                .error(
-                    ErrorKind::ArgumentConflict,
-                    "--log-dir needs -j above 1 or --progress; `-j 1` runs in your terminal",
-                )
+                .error(ErrorKind::ArgumentConflict, "--log-dir needs -j")
                 .exit();
         }
         cli
-    }
-
-    fn runs_in_parallel(&self) -> bool {
-        self.jobs
-            .is_some_and(|workers| workers.get() > 1 || self.progress)
     }
 
     /// Resolves parsed flags into one mutually exclusive operating mode.
@@ -148,26 +172,12 @@ impl Cli {
     }
 
     fn run_options(&self, workers: NonZeroUsize) -> Run {
-        let mode = if !self.runs_in_parallel() {
-            vai_exec::Mode::Sequential
-        } else {
-            vai_exec::Mode::Parallel {
-                workers,
-                capture: if self.progress {
-                    Capture::Log
-                } else {
-                    Capture::Lines
-                },
-                log_dir: self.log_dir.clone(),
-                cancel: Cancel::new(),
-            }
-        };
         Run {
-            options: Options {
-                keep_going: self.keep_going,
-                mode,
-            },
+            workers,
+            keep_going: self.keep_going,
             progress: self.progress,
+            log_dir: self.log_dir.clone(),
+            cancel: Cancel::new(),
         }
     }
 }

@@ -1,41 +1,31 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::num::NonZeroUsize;
-use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Instant;
 
-use super::cancel::{Cancel, Registry};
+use super::cancel::Registry;
 use super::logs::{create_log, create_run_dir};
 use super::pool::{lock, run_pool};
 use super::{
-    Capture, Error, Event, Finished, Observer, Outcome, Prepared, Report, Stream, spawn_error,
+    Capture, Error, Event, Finished, Observer, Options, Outcome, Prepared, Report, Stream,
+    spawn_error,
 };
-
-/// How a parallel run is carried out.
-pub(super) struct Settings<'a> {
-    pub workers: NonZeroUsize,
-    pub capture: Capture,
-    pub log_dir: Option<&'a Path>,
-    pub keep_going: bool,
-    pub cancel: &'a Cancel,
-}
 
 /// Runs up to `workers` jobs at once.
 ///
 /// Standard input is closed for every command. Without `keep_going`, the first
 /// failure stops new commands from starting and running ones are left to
-/// finish. "First" is completion order. A [`Cancel`] terminates the running
+/// finish. "First" is completion order. A [`Cancel`](super::Cancel) terminates the running
 /// commands' process groups and yields [`Outcome::Interrupted`].
 pub(super) fn run(
     mut jobs: Vec<Prepared>,
-    settings: &Settings<'_>,
+    options: &Options,
     observer: &dyn Observer,
 ) -> Result<Report, Error> {
-    let run_dir = settings.log_dir.map(create_run_dir).transpose()?;
+    let run_dir = options.log_dir.as_deref().map(create_run_dir).transpose()?;
     let width = jobs.len().to_string().len();
     if let Some(dir) = &run_dir {
         for job in &mut jobs {
@@ -43,18 +33,18 @@ pub(super) fn run(
         }
     }
 
-    let registry = settings.cancel.registry();
+    let registry = options.cancel.registry();
     // Belongs to this run alone, so a failure here cannot stop a later run
     // that reuses the same `Cancel`.
     let failed = AtomicBool::new(false);
     let stopped = || failed.load(Ordering::SeqCst) || registry.is_interrupted();
     let stop_if = |failure: bool| {
-        if failure && !settings.keep_going {
+        if failure && !options.keep_going {
             failed.store(true, Ordering::SeqCst);
         }
     };
-    let finished = run_pool(settings.workers, jobs.into_iter(), stopped, |job| {
-        let done = job.run(settings.capture, observer, registry, &|status| {
+    let finished = run_pool(options.workers, jobs.into_iter(), stopped, |job| {
+        let done = job.run(options.capture, observer, registry, &|status| {
             stop_if(!status.success());
         });
         stop_if(done.failed());
@@ -131,7 +121,6 @@ impl Prepared {
         observer.event(Event::Started {
             id: self.id,
             line: &self.line,
-            label: self.label.as_deref(),
             log: self.log.as_deref(),
         });
         let started = Instant::now();

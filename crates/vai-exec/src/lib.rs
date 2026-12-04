@@ -1,7 +1,7 @@
-//! Run commands one at a time or in parallel, and observe what happens.
+//! Run commands on a pool of workers, and observe what happens.
 //!
-//! [`run`] takes the commands as [`Job`]s and tells an [`Observer`] about each
-//! one through [`Event`]s. It decides nothing about presentation: whoever
+//! [`run`] takes the commands and tells an [`Observer`] about each one through
+//! [`Event`]s. It decides nothing about presentation: whoever
 //! calls it shows the events however it likes. Commands are spawned directly,
 //! never through a shell; [`render_shell`] and [`render_command`] show one as
 //! shell syntax.
@@ -14,7 +14,6 @@ mod logs;
 mod parallel;
 mod pool;
 mod render;
-mod sequential;
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -25,15 +24,6 @@ pub use cancel::Cancel;
 pub use error::Error;
 pub use render::{render_command, render_shell};
 
-/// A command to run.
-#[derive(Debug)]
-pub struct Job {
-    /// The process, which is spawned directly and never through a shell.
-    pub command: Command,
-    /// What tells this command apart from the others, for observers to show.
-    pub label: Option<String>,
-}
-
 /// Which of the child's streams a line came from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stream {
@@ -43,7 +33,7 @@ pub enum Stream {
     Stderr,
 }
 
-/// Something that happened during a run. `id` is the index of the job.
+/// Something that happened during a run. `id` is the index of the command.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Event<'a> {
@@ -53,10 +43,7 @@ pub enum Event<'a> {
         id: usize,
         /// The command rendered as shell syntax.
         line: &'a str,
-        /// The job's label.
-        label: Option<&'a str>,
-        /// The file that will hold the job's output, in a parallel run with a
-        /// log directory.
+        /// The file that will hold the job's output, with a log directory.
         log: Option<&'a Path>,
     },
     /// The job wrote a line, as raw bytes. A line longer than 64 KiB arrives
@@ -83,7 +70,7 @@ pub enum Event<'a> {
 
 /// Receives the [`Event`]s of a run.
 ///
-/// A parallel run calls it from several threads at once, so events of
+/// A run calls it from several threads at once, so events of
 /// different jobs interleave; those of one job arrive in order, except that
 /// [`Event::Output`] lines of the two streams are unordered.
 pub trait Observer: Sync {
@@ -100,7 +87,7 @@ where
     }
 }
 
-/// What a parallel run does with each command's output.
+/// What a run does with each command's output.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Capture {
     /// Reads it line by line into [`Event::Output`], and into the log if any.
@@ -110,39 +97,26 @@ pub enum Capture {
     Log,
 }
 
-/// How the jobs are scheduled.
-#[derive(Clone, Debug)]
-pub enum Mode {
-    /// One at a time, in order, with the standard streams inherited. There are
-    /// no [`Event::Output`] events and no logs. The commands stay attached to
-    /// the terminal, which delivers its own signals to them.
-    Sequential,
-    /// Up to `workers` at once, with standard input closed.
-    ///
-    /// On unix every job leads its own process group. With `log_dir`, each
-    /// job's raw output is written to `<log_dir>/<UTC time>/<n>.log`, `n`
-    /// counting from 1 and zero-padded to the width of the job count; its first
-    /// line is `$ ` and the rendered command.
-    Parallel {
-        /// How many jobs may run at once.
-        workers: NonZeroUsize,
-        /// What happens to the output.
-        capture: Capture,
-        /// The directory that holds the per-run log directories.
-        log_dir: Option<PathBuf>,
-        /// Lets another thread end the run.
-        cancel: Cancel,
-    },
-}
-
-/// How [`run`] runs the jobs.
+/// How [`run`] runs the jobs: up to `workers` at once, with standard input
+/// closed.
+///
+/// On unix every job leads its own process group. With `log_dir`, each job's
+/// raw output is written to `<log_dir>/<UTC time>/<n>.log`, `n` counting from 1
+/// and zero-padded to the width of the job count; its first line is `$ ` and
+/// the rendered command.
 #[derive(Clone, Debug)]
 pub struct Options {
+    /// How many jobs may run at once. With one, they run in order.
+    pub workers: NonZeroUsize,
     /// Run every job even after one fails. Otherwise the first failure stops
     /// new jobs from starting, and the running ones are left to finish.
     pub keep_going: bool,
-    /// How the jobs are scheduled.
-    pub mode: Mode,
+    /// What happens to the output.
+    pub capture: Capture,
+    /// The directory that holds the per-run log directories.
+    pub log_dir: Option<PathBuf>,
+    /// Lets another thread end the run.
+    pub cancel: Cancel,
 }
 
 /// How a run ended.
@@ -188,9 +162,10 @@ pub struct Report {
     pub run_dir: Option<PathBuf>,
 }
 
-/// Runs `jobs` as `options` say, telling `observer` what happens.
+/// Runs `commands` as `options` say, telling `observer` what happens. Each
+/// is spawned directly, never through a shell.
 ///
-/// Every job is rendered before the first one starts, so a command that
+/// Every command is rendered before the first one starts, so a command that
 /// cannot be shown as shell syntax runs nothing. A NUL byte is the exception:
 /// [`Command`] hides it from rendering and fails only at spawn, so callers
 /// that may pass one should check the arguments with [`render_shell`] before
@@ -201,47 +176,31 @@ pub struct Report {
 ///
 /// Returns [`Error::Unquotable`] for an argument that cannot be rendered, and
 /// [`Error::Log`] when the run's log directory cannot be created.
-pub fn run(jobs: Vec<Job>, options: &Options, observer: &dyn Observer) -> Result<Report, Error> {
-    let prepared = jobs
+pub fn run(
+    commands: Vec<Command>,
+    options: &Options,
+    observer: &dyn Observer,
+) -> Result<Report, Error> {
+    let prepared = commands
         .into_iter()
         .enumerate()
-        .map(|(id, job)| {
-            let line = render_command(&job.command)?;
+        .map(|(id, command)| {
+            let line = render_command(&command)?;
             Ok(Prepared {
                 id,
-                command: job.command,
-                label: job.label,
+                command,
                 line,
                 log: None,
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    match &options.mode {
-        Mode::Sequential => Ok(sequential::run(prepared, options.keep_going, observer)),
-        Mode::Parallel {
-            workers,
-            capture,
-            log_dir,
-            cancel,
-        } => parallel::run(
-            prepared,
-            &parallel::Settings {
-                workers: *workers,
-                capture: *capture,
-                log_dir: log_dir.as_deref(),
-                keep_going: options.keep_going,
-                cancel,
-            },
-            observer,
-        ),
-    }
+    parallel::run(prepared, options, observer)
 }
 
-/// A job with its command rendered.
+/// A command with its rendering.
 struct Prepared {
     id: usize,
     command: Command,
-    label: Option<String>,
     line: String,
     log: Option<PathBuf>,
 }
