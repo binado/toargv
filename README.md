@@ -127,6 +127,10 @@ A list needs two or more values, and `*`, `?` and `[` are errors, since there is
 - Quoting is the caller's job. `*`, `?`, `[`, and `{a,b}` also mean something to the invoking shell, so single-quote a placeholder that contains them. Under zsh an unquoted `%{file:target/*}` stops with `no matches found`. Unquoted, bash and zsh turn `%{a,b}` into the two words `%a` and `%b`.
 - Printed output contains every selected value. Keep secrets out of it.
 
+## Libraries
+
+The placeholder expansion and the command runner are published separately: [`vai-template`](crates/vai-template) and [`vai-exec`](crates/vai-exec). This crate is the command line that joins them.
+
 ## License
 
 Licensed under the MIT License. See [LICENSE](LICENSE) for details.
