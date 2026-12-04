@@ -244,6 +244,30 @@ fn an_unquotable_value_prints_nothing() {
 }
 
 #[test]
+fn an_unquotable_value_runs_and_prints_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("params.json");
+    fs::write(&config, r#"{"text":{"zz":"ok","aa":"a\u0000b"}}"#).unwrap();
+    let config = config.to_str().unwrap();
+
+    for flags in [
+        &["--exec", "-n"][..],
+        &["--exec"],
+        &["--exec", "--keep-going"],
+        &["--exec", "-j", "2"],
+    ] {
+        let mut args = vec![config];
+        args.extend_from_slice(flags);
+        args.extend(["--", "echo", "%{file:text/*}"]);
+        let output = vai(&args);
+
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!stderr.contains("echo"), "{flags:?}: {stderr}");
+        assert_failure(output, 1, "shell syntax");
+    }
+}
+
+#[test]
 fn conflicting_modes_are_usage_errors() {
     let (_directory, config) = fixture("");
 
