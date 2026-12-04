@@ -10,7 +10,8 @@ happens. All modules are private.
   into `Run` (private fields), which builds `vai_exec::Options`. It does not walk
   paths. `cli::planned` holds the daemon subcommands' arguments, parsed with
   `vai-proto`'s `FromStr` types (`Target`, `SweepName`, `Threads`) and the private
-  `duration` parser; it carries `#![expect(dead_code)]` until the daemon reads them.
+  `duration` parser; it carries `#![allow(dead_code)]` until the daemon reads them (not `expect`: whether
+  the lint fires depends on the toolchain).
 - **`input`** — `parse`: JSON Lines → `Vec<Command>`. Every line is parsed before any
   command is returned. Each line that is not blank (only ASCII whitespace) must be a
   JSON array of strings with at least one element; each argument is also checked with

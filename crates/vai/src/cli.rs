@@ -174,7 +174,9 @@ impl RunArgs {
 /// The daemon's subcommands, parsed so their surface can be reviewed, and
 /// read once the daemon exists.
 pub mod planned {
-    #![expect(dead_code, reason = "read once the daemon exists")]
+    // Whether these fields count as dead code depends on the toolchain (clap's
+    // derive reads them in some versions), so `expect` would fail on one of them.
+    #![allow(dead_code, reason = "read once the daemon exists")]
 
     use super::*;
 
