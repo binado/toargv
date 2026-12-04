@@ -9,26 +9,37 @@ use crate::error::MissingCommand;
 /// Built from an expanded template. It has no program when the template is
 /// empty, which is enough to print a blank line but not to run anything.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Cmd(Vec<String>);
+pub struct Cmd {
+    argv: Vec<String>,
+    label: Option<String>,
+}
 
 impl Cmd {
-    pub(crate) fn from_argv(argv: Vec<String>) -> Self {
-        Self(argv)
+    pub(crate) fn from_argv(argv: Vec<String>, label: Option<String>) -> Self {
+        Self { argv, label }
+    }
+
+    /// Returns what distinguishes this command from the others: the captures
+    /// of its varying placeholders, joined with `,` without repeats.
+    ///
+    /// It is `None` when no placeholder varies.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
     }
 
     /// Returns the program, if the template has a first word.
     pub fn program(&self) -> Option<&str> {
-        self.0.first().map(String::as_str)
+        self.argv.first().map(String::as_str)
     }
 
     /// Returns the arguments after the program.
     pub fn args(&self) -> &[String] {
-        self.0.get(1..).unwrap_or_default()
+        self.argv.get(1..).unwrap_or_default()
     }
 
     /// Returns the program, if any, followed by the arguments.
     pub fn argv(&self) -> Vec<String> {
-        self.0.clone()
+        self.argv.clone()
     }
 }
 

@@ -1,17 +1,15 @@
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use console::Style;
-use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::cli::ExecOptions;
+use console::Style;
 use vai::{Cmd, Error, render_command};
 
 /// How a run of commands ended.
@@ -77,52 +75,44 @@ fn spawn_error(command: &Command, source: io::Error) -> Error {
     }
 }
 
-/// The directory for parallel run logs when none is given: `vai/logs` under
-/// the user's state directory, else under the local data directory.
-pub fn default_log_dir() -> Result<PathBuf, Error> {
-    dirs::state_dir()
-        .or_else(dirs::data_local_dir)
-        .map(|base| base.join("vai").join("logs"))
-        .ok_or(Error::NoLogDir)
-}
-
-/// Lines of a failed command's log repeated after a parallel run.
-const TAIL_LINES: usize = 10;
-const TAIL_BYTES: u64 = 64 * 1024;
-
-/// Runs up to `jobs` commands at once, each writing to its own log file.
+/// Runs up to `jobs` commands at once, streaming their output.
 ///
-/// Logs go to a new directory under `log_dir`, one file per command, whose
-/// first line is the rendered command. Standard input is closed for every
-/// command. Without `keep_going`, the first failure stops new commands from
-/// starting and running ones are left to finish. "First" is completion order.
-/// Ctrl-C does the same and returns [`Outcome::Interrupted`].
+/// Each output line is written to this process's matching stream, prefixed
+/// with the command's label when it has one. Lines of different commands never
+/// split each other. With `log_dir`, the raw lines are also written to
+/// `<log_dir>/<UTC time>/<NNN>.log`, one file per command, whose first line is
+/// the rendered command. Standard input is closed for every command. Without
+/// `keep_going`, the first failure stops new commands from starting and running
+/// ones are left to finish. "First" is completion order. Ctrl-C does the same
+/// and returns [`Outcome::Interrupted`].
 pub fn run_parallel(
     commands: &[Cmd],
     jobs: NonZeroUsize,
     keep_going: bool,
-    log_dir: &Path,
+    log_dir: Option<&Path>,
 ) -> Result<Outcome, Error> {
     let prepared = prepare(commands)?;
     let total = prepared.len();
-    let run_dir = create_run_dir(log_dir)?;
+    let run_dir = log_dir.map(create_run_dir).transpose()?;
     let width = total.to_string().len();
-    let queue = Mutex::new(
-        prepared
-            .into_iter()
-            .enumerate()
-            .map(|(index, (command, line))| Job {
-                log: run_dir.join(format!("{:0width$}.log", index + 1)),
+    let queue = Mutex::new(prepared.into_iter().zip(commands).enumerate().map(
+        |(index, ((command, line), cmd))| {
+            Job {
+                log: run_dir
+                    .as_ref()
+                    .map(|dir| dir.join(format!("{:0width$}.log", index + 1))),
+                label: cmd.label().map(str::to_owned),
                 command,
                 line,
-            }),
-    );
+            }
+        },
+    ));
 
     let stop = Arc::new(AtomicBool::new(false));
     let interrupted = Arc::new(AtomicBool::new(false));
     install_interrupt_handler(&stop, &interrupted);
 
-    let view = View::new();
+    let output = Mutex::new(());
     let finished = Mutex::new(Vec::with_capacity(total));
     thread::scope(|scope| {
         for _ in 0..jobs.get().min(total) {
@@ -131,7 +121,7 @@ pub fn run_parallel(
                     let Some(job) = lock(&queue).next() else {
                         break;
                     };
-                    let done = job.run(&view);
+                    let done = job.run(&output);
                     if !keep_going && done.failed() {
                         stop.store(true, Ordering::SeqCst);
                     }
@@ -142,12 +132,16 @@ pub fn run_parallel(
     });
 
     let finished = finished.into_inner().unwrap_or_else(|e| e.into_inner());
-    if interrupted.load(Ordering::SeqCst) {
-        eprintln!("logs: {}/", run_dir.display());
+    let interrupted = interrupted.load(Ordering::SeqCst);
+    if !interrupted {
+        report_failures(&finished);
+    }
+    if let Some(dir) = &run_dir {
+        eprintln!("logs: {}/", dir.display());
+    }
+    if interrupted {
         return Ok(Outcome::Interrupted);
     }
-    report_failures(&finished);
-    eprintln!("logs: {}/", run_dir.display());
     match finished.into_iter().find(Finished::failed) {
         None => Ok(Outcome::Success),
         Some(Finished { result, .. }) => result.map(Outcome::Failed),
@@ -157,12 +151,12 @@ pub fn run_parallel(
 struct Job {
     command: Command,
     line: String,
-    log: PathBuf,
+    label: Option<String>,
+    log: Option<PathBuf>,
 }
 
 struct Finished {
     line: String,
-    log: PathBuf,
     result: Result<ExitStatus, Error>,
 }
 
@@ -172,147 +166,117 @@ impl Finished {
     }
 }
 
+/// Which of this process's streams a line goes to.
+#[derive(Clone, Copy)]
+enum Stream {
+    Stdout,
+    Stderr,
+}
+
+/// Where a command's lines go: our streams under one lock, and its log file.
+struct Sink<'a> {
+    output: &'a Mutex<()>,
+    prefix: Option<String>,
+    log: Option<Mutex<File>>,
+}
+
+impl Sink<'_> {
+    /// Writes one raw line, which may lack its newline at end of input.
+    ///
+    /// Write errors are ignored: the reader must keep draining the pipe or the
+    /// child would block on it.
+    fn write(&self, stream: Stream, line: &[u8]) {
+        if let Some(log) = &self.log {
+            let _ = lock(log).write_all(line);
+        }
+        let _guard = lock(self.output);
+        let _ = match stream {
+            Stream::Stdout => self.emit(io::stdout().lock(), line),
+            Stream::Stderr => self.emit(io::stderr().lock(), line),
+        };
+    }
+
+    fn emit(&self, mut out: impl Write, line: &[u8]) -> io::Result<()> {
+        if let Some(prefix) = &self.prefix {
+            out.write_all(prefix.as_bytes())?;
+        }
+        out.write_all(line)?;
+        if !line.ends_with(b"\n") {
+            out.write_all(b"\n")?;
+        }
+        out.flush()
+    }
+
+    fn pump(&self, stream: Stream, source: impl Read) {
+        let mut reader = BufReader::new(source);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => self.write(stream, &line),
+            }
+        }
+    }
+}
+
 impl Job {
-    fn run(mut self, view: &View) -> Finished {
-        let bar = view.start(&self.line);
-        let started = Instant::now();
-        let result = self.spawn_and_wait();
-        view.finish(&bar, &self.line, &self.log, &result, started.elapsed());
+    fn run(mut self, output: &Mutex<()>) -> Finished {
+        let result = self.spawn_and_wait(output);
         Finished {
             line: self.line,
-            log: self.log,
             result,
         }
     }
 
-    fn spawn_and_wait(&mut self) -> Result<ExitStatus, Error> {
-        let log_error = |source| Error::Log {
-            path: self.log.clone(),
-            source,
+    fn spawn_and_wait(&mut self, output: &Mutex<()>) -> Result<ExitStatus, Error> {
+        let log = self
+            .log
+            .as_ref()
+            .map(|path| {
+                let log_error = |source| Error::Log {
+                    path: path.clone(),
+                    source,
+                };
+                let mut file = File::create(path).map_err(log_error)?;
+                writeln!(file, "$ {}", self.line).map_err(log_error)?;
+                Ok::<_, Error>(Mutex::new(file))
+            })
+            .transpose()?;
+        let sink = Sink {
+            output,
+            prefix: self.label.as_ref().map(|label| format!("[{label}] ")),
+            log,
         };
-        let mut stdout = File::create(&self.log).map_err(log_error)?;
-        writeln!(stdout, "$ {}", self.line).map_err(log_error)?;
-        let stderr = stdout.try_clone().map_err(log_error)?;
 
-        self.command
+        let mut child = self
+            .command
             .stdin(Stdio::null())
-            .stdout(stdout)
-            .stderr(stderr)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
-            .and_then(|mut child| child.wait())
-            .map_err(|source| spawn_error(&self.command, source))
+            .map_err(|source| spawn_error(&self.command, source))?;
+        let stdout = child.stdout.take().expect("stdout is piped");
+        let stderr = child.stderr.take().expect("stderr is piped");
+
+        // The readers end at end of file, so waiting cannot block on a full pipe.
+        let status = thread::scope(|scope| {
+            scope.spawn(|| sink.pump(Stream::Stdout, stdout));
+            scope.spawn(|| sink.pump(Stream::Stderr, stderr));
+            child.wait()
+        });
+        status.map_err(|source| spawn_error(&self.command, source))
     }
 }
 
-/// The live view on standard error: a spinner per running command, replaced
-/// by a mark when it finishes. Without a terminal it prints one plain line
-/// per finished command instead.
-struct View {
-    multi: MultiProgress,
-    running: ProgressStyle,
-    done: ProgressStyle,
-    ok: Style,
-    failed: Style,
-    dim: Style,
-}
-
-impl View {
-    fn new() -> Self {
-        Self {
-            multi: MultiProgress::new(),
-            running: ProgressStyle::with_template("{spinner:.cyan} {wide_msg} {elapsed:.dim}")
-                .expect("valid template"),
-            done: ProgressStyle::with_template("{wide_msg}").expect("valid template"),
-            ok: Style::new().green().for_stderr(),
-            failed: Style::new().red().for_stderr(),
-            dim: Style::new().dim().for_stderr(),
-        }
-    }
-
-    fn start(&self, line: &str) -> ProgressBar {
-        let bar = self
-            .multi
-            .add(ProgressBar::new_spinner().with_style(self.running.clone()));
-        bar.set_message(line.to_owned());
-        bar.enable_steady_tick(Duration::from_millis(100));
-        bar
-    }
-
-    fn finish(
-        &self,
-        bar: &ProgressBar,
-        line: &str,
-        log: &Path,
-        result: &Result<ExitStatus, Error>,
-        elapsed: Duration,
-    ) {
-        let message = match result {
-            Ok(status) if status.success() => format!(
-                "{} {line} {}",
-                self.ok.apply_to("✓"),
-                self.dim.apply_to(format!("{:.1}s", elapsed.as_secs_f64()))
-            ),
-            Ok(status) => format!(
-                "{} {line}  {}  {}",
-                self.failed.apply_to("✗"),
-                self.failed.apply_to(status),
-                self.dim.apply_to(log.display())
-            ),
-            Err(error) => format!(
-                "{} {line}  {}",
-                self.failed.apply_to("✗"),
-                self.failed.apply_to(error)
-            ),
-        };
-        bar.set_style(self.done.clone());
-        if self.multi.is_hidden() {
-            eprintln!("{message}");
-        }
-        bar.finish_with_message(message);
-    }
-}
-
+/// One line per failed command, after everything has finished.
 fn report_failures(finished: &[Finished]) {
     for done in finished.iter().filter(|done| done.failed()) {
-        eprintln!();
         match &done.result {
-            Ok(status) => {
-                eprintln!("--- {} ({status}): {}", done.log.display(), done.line);
-                for line in tail(&done.log) {
-                    eprintln!("{line}");
-                }
-            }
-            Err(error) => eprintln!("--- {}: {error}", done.line),
+            Ok(status) => eprintln!("✗ {} ({status})", done.line),
+            Err(error) => eprintln!("✗ {}: {error}", done.line),
         }
     }
-}
-
-/// The last `TAIL_LINES` lines of a log, read from at most its last
-/// `TAIL_BYTES` bytes so a large log is never loaded whole.
-fn tail(log: &Path) -> Vec<String> {
-    read_tail(log).unwrap_or_default()
-}
-
-fn read_tail(log: &Path) -> io::Result<Vec<String>> {
-    let mut file = File::open(log)?;
-    let length = file.metadata()?.len();
-    let start = length.saturating_sub(TAIL_BYTES);
-    file.seek(SeekFrom::Start(start))?;
-    let mut bytes = Vec::new();
-    file.take(TAIL_BYTES).read_to_end(&mut bytes)?;
-
-    let text = String::from_utf8_lossy(&bytes);
-    let mut lines = text.lines();
-    if start > 0 {
-        // The window began inside a line.
-        lines.next();
-    }
-    let lines: Vec<&str> = lines.collect();
-    let first = lines.len().saturating_sub(TAIL_LINES);
-    Ok(lines[first..]
-        .iter()
-        .map(|line| (*line).to_owned())
-        .collect())
 }
 
 /// Ctrl-C stops new commands from starting. Running commands share the

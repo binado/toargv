@@ -201,5 +201,26 @@ fn render(template: &Template, slots: &[Slot], row: &Row) -> Cmd {
                 .collect::<String>()
         })
         .collect();
-    Cmd::from_argv(argv)
+    Cmd::from_argv(argv, label(slots, row))
+}
+
+/// The captures of the row's varying matches, one entry per axis, repeats dropped.
+fn label(slots: &[Slot], row: &Row) -> Option<String> {
+    // Rows may list axes in any order; the label follows template order.
+    let mut ordered: Vec<(usize, usize)> = row.clone();
+    ordered.sort_unstable();
+    let mut parts: Vec<String> = Vec::with_capacity(row.len());
+    for (slot, index) in ordered {
+        let captures = &slots[slot].matches[index].captures;
+        let part = captures
+            .iter()
+            .map(|capture| capture.join("/"))
+            .collect::<Vec<_>>()
+            .join("/");
+        if !parts.contains(&part) {
+            parts.push(part);
+        }
+    }
+    let label = parts.join(",");
+    (!label.is_empty()).then_some(label)
 }

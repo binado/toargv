@@ -46,7 +46,7 @@ pub struct Cli {
     #[arg(long, requires = "exec", conflicts_with = "check")]
     pub keep_going: bool,
 
-    /// Run up to N commands at once, logging each one's output to a file.
+    /// Run up to N commands at once, prefixing each output line with its label.
     #[arg(
         short = 'j',
         long,
@@ -56,7 +56,7 @@ pub struct Cli {
     )]
     pub jobs: Option<NonZeroUsize>,
 
-    /// Directory for --jobs run logs [default: vai/logs in the state directory].
+    /// Also write each command's raw output under this directory (--jobs only).
     ///
     /// Only used with --jobs; otherwise ignored, so the environment variable
     /// never makes an unrelated invocation fail.
@@ -106,9 +106,9 @@ pub enum Mode {
 pub struct ExecOptions {
     /// Run every command even after one fails.
     pub keep_going: bool,
-    /// Run this many commands at once, with output captured to log files.
+    /// Run this many commands at once, with prefixed output.
     pub jobs: Option<NonZeroUsize>,
-    /// Directory that holds the per-run log directories, when given.
+    /// Directory that holds the per-run log directories; no logs without it.
     pub log_dir: Option<PathBuf>,
 }
 
