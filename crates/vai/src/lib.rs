@@ -26,7 +26,7 @@ use std::process::Command;
 pub use command::Cmd;
 pub use error::Error;
 pub use expand::{Strategy, expand};
-pub use load::{Format, load_config};
+pub use load::load_config;
 pub use template::Template;
 
 /// Renders an argument vector as shell syntax that preserves argument

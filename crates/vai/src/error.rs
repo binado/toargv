@@ -20,8 +20,8 @@ pub enum Error {
         source: io::Error,
     },
 
-    /// The configuration path has an unsupported extension.
-    #[error("configuration file `{0}` must have a .toml or .json extension, or pass --format")]
+    /// The configuration path has an extension other than `.toml` or `.json`.
+    #[error("configuration file `{0}` must have a .toml or .json extension, or none")]
     UnsupportedConfigFormat(PathBuf),
 
     /// A TOML or JSON configuration could not be parsed.
@@ -46,10 +46,6 @@ pub enum Error {
     /// Placeholders could not be combined into commands.
     #[error(transparent)]
     Expand(#[from] ExpandError),
-
-    /// The configuration format cannot be inferred and was not given.
-    #[error("cannot infer the format of `{0}`: pass --format toml or --format json")]
-    MissingFormat(PathBuf),
 
     /// A child process could not be started.
     #[error("failed to execute `{program}`: {source}")]

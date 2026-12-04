@@ -67,7 +67,7 @@ they are not part of the library API and use only its public items:
 
 vai reads one complete document. The file is data: the template selects values from
 it and nothing is executed or interpreted. Merging and overrides are out of scope. It works with any generator through
-standard input and `--format`; do not add behavior specific to one tool.
+standard input and process substitution; do not add behavior specific to one tool.
 
 ### The pipeline
 
@@ -78,8 +78,8 @@ Value + Template + Strategy ─▶ Vec<Cmd> expand
 Cmd ──▶ Command                         TryFrom
 ```
 
-`load_config` runs before the template is parsed. Loading can also fail with `Read`,
-`UnsupportedConfigFormat`, and `MissingFormat`. Each conversion has its own error:
+`load_config` runs before the template is parsed. Loading can also fail with `Read` and
+`UnsupportedConfigFormat`. Each conversion has its own error:
 
 | Stage | Conversion | Error |
 |---|---|---|
@@ -91,9 +91,11 @@ Cmd ──▶ Command                         TryFrom
 
 Everything downstream of loading operates on `serde_json::Value`, including TOML
 input: `load.rs` converts TOML into JSON values (datetimes become strings,
-non-finite floats are errors). Format comes from `--format`, else the
-case-sensitive `.toml`/`.json` extension. Standard input (`-`) and extensionless
-paths require `--format`.
+non-finite floats are errors). Format comes from the
+case-sensitive `.toml`/`.json` extension; any other extension is
+`UnsupportedConfigFormat`. Standard input (`-`) and extensionless paths are read by
+content: `{` is JSON, `[` is JSON when it parses and TOML otherwise (on double failure
+the error of the parser the text resembles), anything else is TOML.
 
 Object keys are visited in file order. The crate therefore enables `preserve_order`
 on `serde_json` and `toml`. Tests use non-alphabetical keys to catch its loss.
@@ -166,7 +168,7 @@ the crate exhaustive. Public error types are `#[non_exhaustive]`.
 One flat command, no subcommands (`cli.rs`):
 
 ```text
-vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going] [-j N [--progress] [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
+vai <CONFIG> [--check | --exec [-n] [--keep-going] [-j N [--progress] [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 `last = true` is the clap boundary. The first `--` ends vai's options. A later `--`
