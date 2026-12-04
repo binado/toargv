@@ -1,7 +1,8 @@
-//! Inline lists: `%{lit:{a,b}}`.
+//! Inline lists: `%{a,b}`.
 //!
-//! A list body is literal text with `{x,y}` groups, expanded the way a shell
-//! expands braces. It stays free of documents and of globset.
+//! A list body reads like the inside of a shell brace group: `,` separates
+//! alternatives, and `{x,y}` groups nest. It stays free of documents and of
+//! globset.
 
 use crate::error::TemplateErrorKind;
 
@@ -12,11 +13,21 @@ pub(crate) struct ListError {
     pub(crate) kind: TemplateErrorKind,
 }
 
-/// The values of a list body, in order: each group multiplies the values
-/// before it, the last group varying fastest.
+/// The values of a list body, in order: alternatives in order, and within one,
+/// each group multiplies the values before it, the last group varying fastest.
+///
+/// A list must have two or more values, and no glob wildcard: either is more
+/// likely a pattern missing `file:` than a list.
 pub(crate) fn expand_braces(body: &str) -> Result<Vec<String>, ListError> {
     let mut parser = Parser { body, position: 0 };
-    parser.sequence(false)
+    let values = parser.alternatives()?;
+    if values.len() < 2 {
+        return Err(ListError {
+            offset: 0,
+            kind: TemplateErrorKind::ListSingleValue,
+        });
+    }
+    Ok(values)
 }
 
 struct Parser<'a> {
@@ -40,19 +51,18 @@ impl Parser<'_> {
         }
     }
 
-    /// Text and groups up to the end, or, inside a group, up to the `,` or `}`
-    /// that ends the alternative.
-    fn sequence(&mut self, nested: bool) -> Result<Vec<String>, ListError> {
+    /// Text and groups up to the `,` or `}` that ends the alternative, or the
+    /// end of the body.
+    fn sequence(&mut self) -> Result<Vec<String>, ListError> {
         let mut values = vec![String::new()];
         while let Some(c) = self.peek() {
             match c {
-                ',' | '}' if nested => break,
-                ',' => return Err(self.fail(TemplateErrorKind::ListCommaOutsideGroup)),
+                ',' | '}' => break,
                 '*' | '?' | '[' => return Err(self.fail(TemplateErrorKind::ListWildcard)),
                 '{' => {
                     let start = self.position;
                     self.bump(c);
-                    let alternatives = self.group()?;
+                    let alternatives = self.alternatives()?;
                     values = product(&values, &alternatives).ok_or(ListError {
                         offset: start,
                         kind: TemplateErrorKind::ListTooLarge,
@@ -73,11 +83,12 @@ impl Parser<'_> {
         Ok(values)
     }
 
-    /// The alternatives of a group whose `{` was consumed, through its `}`.
-    fn group(&mut self) -> Result<Vec<String>, ListError> {
+    /// The alternatives up to the end of the body, or of a group whose `{` was
+    /// consumed, through its `}`.
+    fn alternatives(&mut self) -> Result<Vec<String>, ListError> {
         let mut alternatives = Vec::new();
         loop {
-            alternatives.extend(self.sequence(true)?);
+            alternatives.extend(self.sequence()?);
             match self.peek() {
                 Some(c @ ',') => self.bump(c),
                 Some(c @ '}') => {

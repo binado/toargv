@@ -7,7 +7,9 @@ use std::fmt;
 use crate::error::{TemplateError, TemplateErrorKind};
 use crate::list::expand_braces;
 use crate::pattern::{Pattern, Segment};
-use crate::source::{LIST_PREFIX, SourceName, is_identifier};
+
+/// The prefix that selects from the file.
+const FILE_SELECTOR: &str = "file";
 
 /// A command shape: one group of parts for each template word.
 ///
@@ -19,7 +21,7 @@ pub struct Template {
     placeholders: Vec<Placeholder>,
 }
 
-/// What a slot selects, and its text as first written for messages.
+/// What a slot selects, and its text as first written, for messages.
 #[derive(Clone, Debug)]
 pub(crate) struct Placeholder {
     pub(crate) values: Values,
@@ -27,15 +29,11 @@ pub(crate) struct Placeholder {
 }
 
 /// Where a slot's values come from. Two placeholders share a slot when these
-/// are equal: the same pattern against the same source, or the same ordered
-/// list.
+/// are equal: the same pattern, or the same ordered list.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Values {
-    /// The scalars a pattern selects in one source's document.
-    Pattern {
-        source: SourceName,
-        pattern: Pattern,
-    },
+    /// The scalars a pattern selects in the file.
+    Pattern(Pattern),
     /// The values of an inline list.
     List(Vec<String>),
 }
@@ -85,16 +83,14 @@ fn key_pattern_error(pattern: &Pattern) -> Option<TemplateErrorKind> {
 }
 
 impl Template {
-    /// Parses a command template from words that have already been split,
-    /// given the names of the sources it may select from.
+    /// Parses a command template from words that have already been split.
     ///
-    /// Each word stays one argument. `%{name:pattern}` selects values from
-    /// the source `name`, and `%{pattern}` from the only source; with zero or
-    /// several sources a name is required. `%{lit:{a,b}}` is an inline list,
-    /// expanded like shell braces. A `:` after anything other than a source
-    /// name or `lit` is an error; `\:` is a literal `:`.
-    /// `%{pattern|key}` selects the key or index matched by the pattern's
-    /// single non-literal segment, which cannot be `**`; `\|` is a literal `|`. See [`Pattern`] for
+    /// Each word stays one argument. `%{a,b}` is an inline list, read like the
+    /// inside of a shell brace group; it needs two or more values and no glob
+    /// wildcard. `%{file:pattern}` selects values from the file, and
+    /// `%{file:pattern|key}` selects the key or index matched by the pattern's
+    /// single non-literal segment, which cannot be `**`; `\|` is a literal `|`.
+    /// Any other `name:` prefix is an error, and `\:` is a literal `:`. See [`Pattern`] for
     /// the pattern language. `%%{` is a literal `%{`. Every other character
     /// outside a placeholder, braces included, is literal.
     ///
@@ -102,7 +98,7 @@ impl Template {
     ///
     /// Returns a [`TemplateError`] whose argument index and byte offset locate
     /// the invalid span. An empty word list is an empty template, not an error.
-    pub fn parse<I, S>(words: I, sources: &[SourceName]) -> Result<Self, TemplateError>
+    pub fn parse<I, S>(words: I) -> Result<Self, TemplateError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
@@ -111,7 +107,7 @@ impl Template {
         let words = words
             .into_iter()
             .enumerate()
-            .map(|(argument, word)| parse_word(argument, word.as_ref(), sources, &mut placeholders))
+            .map(|(argument, word)| parse_word(argument, word.as_ref(), &mut placeholders))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             words,
@@ -131,7 +127,6 @@ impl Template {
 fn parse_word(
     argument: usize,
     word: &str,
-    sources: &[SourceName],
     placeholders: &mut Vec<Placeholder>,
 ) -> Result<Vec<Part>, TemplateError> {
     let mut parts = Vec::new();
@@ -170,8 +165,8 @@ fn parse_word(
                     (&body[..bar], Selector::Key)
                 }
             };
-            let values = parse_values(head, selector, sources)
-                .map_err(|(offset, kind)| fail(offset, kind))?;
+            let values =
+                parse_values(head, selector).map_err(|(offset, kind)| fail(offset, kind))?;
             let placeholder = Placeholder {
                 values,
                 written: head.to_owned(),
@@ -253,57 +248,28 @@ fn skip_class(chars: &mut std::str::CharIndices<'_>) -> Option<()> {
 
 /// What a placeholder body without its modifier selects, or the offset in the
 /// body and kind of its error.
-fn parse_values(
-    head: &str,
-    selector: Selector,
-    sources: &[SourceName],
-) -> Result<Values, (usize, TemplateErrorKind)> {
-    let (source, pattern_start) = match find_top_level(head, ':') {
-        Some(colon) => {
-            let prefix = &head[..colon];
-            if prefix == LIST_PREFIX {
-                if selector == Selector::Key {
-                    return Err((0, TemplateErrorKind::KeyOnList));
-                }
-                let start = colon + 1;
-                return expand_braces(&head[start..])
-                    .map(Values::List)
-                    .map_err(|error| (start + error.offset, error.kind));
-            }
-            let Some(source) = sources.iter().find(|name| name.as_str() == prefix) else {
-                let kind = if is_identifier(prefix) {
-                    TemplateErrorKind::UnknownSource(prefix.to_owned())
-                } else {
-                    TemplateErrorKind::InvalidSourceName(prefix.to_owned())
-                };
-                return Err((0, kind));
-            };
-            (source.clone(), colon + 1)
+fn parse_values(head: &str, selector: Selector) -> Result<Values, (usize, TemplateErrorKind)> {
+    let Some(colon) = find_top_level(head, ':') else {
+        if selector == Selector::Key {
+            return Err((0, TemplateErrorKind::KeyOnList));
         }
-        None => match sources {
-            [only] => (only.clone(), 0),
-            _ => {
-                return Err((
-                    0,
-                    TemplateErrorKind::MissingSource {
-                        declared: sources.len(),
-                    },
-                ));
-            }
-        },
+        return expand_braces(head)
+            .map(Values::List)
+            .map_err(|error| (error.offset, error.kind));
     };
-    let pattern = Pattern::parse(&head[pattern_start..]).map_err(|error| {
-        (
-            pattern_start + error.offset,
-            TemplateErrorKind::Pattern(error.kind),
-        )
-    })?;
+    let prefix = &head[..colon];
+    if prefix != FILE_SELECTOR {
+        return Err((0, TemplateErrorKind::UnknownSelector(prefix.to_owned())));
+    }
+    let start = colon + 1;
+    let pattern = Pattern::parse(&head[start..])
+        .map_err(|error| (start + error.offset, TemplateErrorKind::Pattern(error.kind)))?;
     if selector == Selector::Key
         && let Some(kind) = key_pattern_error(&pattern)
     {
-        return Err((pattern_start, kind));
+        return Err((start, kind));
     }
-    Ok(Values::Pattern { source, pattern })
+    Ok(Values::Pattern(pattern))
 }
 
 fn intern(placeholders: &mut Vec<Placeholder>, placeholder: Placeholder) -> usize {

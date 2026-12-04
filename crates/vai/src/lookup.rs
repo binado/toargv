@@ -1,4 +1,4 @@
-//! Matches the placeholder patterns of one source against its value.
+//! Matches placeholder patterns against one value.
 //!
 //! This module does not decide how several matches combine.
 
@@ -16,16 +16,15 @@ pub(crate) struct Match {
     pub(crate) value: String,
 }
 
-/// One pattern to match, with the text that names it in errors.
+/// One pattern to match, with the placeholder text that names it in errors.
 pub(crate) struct Named<'a> {
     pub(crate) pattern: &'a Pattern,
     pub(crate) written: String,
 }
 
-/// The patterns of one source compiled into one [`GlobSet`], so each path is
+/// The template's patterns compiled into one [`GlobSet`], so each path is
 /// tested against all of them in one pass.
 pub(crate) struct Matcher<'a> {
-    source: &'a str,
     patterns: Vec<Named<'a>>,
     set: GlobSet,
 }
@@ -33,13 +32,12 @@ pub(crate) struct Matcher<'a> {
 impl<'a> Matcher<'a> {
     /// Fails when the combined regex exceeds globset's size limit, which only
     /// patterns hundreds of kilobytes long reach.
-    pub(crate) fn new(source: &'a str, patterns: Vec<Named<'a>>) -> Result<Self, globset::Error> {
+    pub(crate) fn new(patterns: Vec<Named<'a>>) -> Result<Self, globset::Error> {
         let mut builder = GlobSetBuilder::new();
         for named in &patterns {
             builder.add(named.pattern.glob().clone());
         }
         Ok(Self {
-            source,
             set: builder.build()?,
             patterns,
         })
@@ -143,7 +141,6 @@ impl Walk<'_> {
 impl Matcher<'_> {
     fn error(&self, slot: usize, path: Vec<String>, kind: LookupErrorKind) -> LookupError {
         LookupError {
-            source_name: self.source.to_owned(),
             pattern: self.patterns[slot].written.clone(),
             location: Location(path),
             kind,

@@ -11,7 +11,6 @@ use serde_json::Value;
 use crate::command::Cmd;
 use crate::error::{Error, ExpandError};
 use crate::lookup::{Match, Matcher, Named};
-use crate::source::SourceName;
 use crate::template::{Part, Placeholder, Selector, Template, Values};
 
 /// How two or more varying patterns are combined.
@@ -23,85 +22,77 @@ pub enum Strategy {
     Matrix,
 }
 
-/// Expands `template` against the documents of `sources` into one command
-/// per combination.
+/// Expands `template` against the optional file `value` into one command per
+/// combination.
 ///
 /// A placeholder with two or more values is a varying axis; one value is a
 /// constant. Zero or one axis produce the commands directly. With two or more,
 /// `strategy` selects [`Strategy::Loop`] or [`Strategy::Matrix`]. A strategy
-/// passed with fewer axes does not change the result.
-///
-/// Each source's patterns are matched in one walk of its document. Under
-/// [`Strategy::Loop`], the first varying document pattern sets the row order,
-/// other document patterns pair with it by captured keys, and inline lists
-/// pair by position.
+/// passed with fewer axes does not change the result. Under
+/// [`Strategy::Loop`], the first varying `file:` pattern sets the row order,
+/// other patterns pair with it by captured keys, and inline lists pair by
+/// position.
 ///
 /// # Errors
 ///
 /// Returns a lookup error when a placeholder does not select scalars, and an
-/// [`ExpandError`] when a placeholder names a source missing from `sources`,
-/// the patterns are too large to match together, several varying
-/// placeholders cannot be combined, or there are too many commands to hold in
-/// memory.
+/// [`ExpandError`] when a `file:` placeholder has no file, the patterns are
+/// too large to match together, several varying placeholders cannot be
+/// combined, or there are too many commands to hold in memory.
 ///
 /// # Examples
 ///
 /// ```
 /// use serde_json::json;
-/// use vai::{SourceName, Template, expand};
+/// use vai::{Strategy, Template, expand};
 ///
-/// let file: SourceName = "file".parse()?;
 /// let value = json!({"target": {"zz": "wasm32", "aa": "x86_64"}});
-/// let template = Template::parse(
-///     ["cargo", "%{lit:{build,test}}", "--target", "%{target/*}"],
-///     std::slice::from_ref(&file),
-/// )?;
-/// let commands = expand(&[(file, value)], &template, Some(vai::Strategy::Matrix))?;
+/// let template = Template::parse(["cargo", "%{build,test}", "--target", "%{file:target/*}"])?;
+/// let commands = expand(Some(&value), &template, Some(Strategy::Matrix))?;
 ///
 /// assert_eq!(commands[0].argv(), ["cargo", "build", "--target", "wasm32"]);
 /// assert_eq!(commands[3].argv(), ["cargo", "test", "--target", "x86_64"]);
-/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// # Ok::<(), vai::Error>(())
 /// ```
 pub fn expand(
-    sources: &[(SourceName, Value)],
+    value: Option<&Value>,
     template: &Template,
     strategy: Option<Strategy>,
 ) -> Result<Vec<Cmd>, Error> {
     let placeholders = template.placeholders();
     let mut found: Vec<Vec<Match>> = vec![Vec::new(); placeholders.len()];
+    let mut slots = Vec::new();
+    let mut named = Vec::new();
     for (slot, placeholder) in placeholders.iter().enumerate() {
-        if let Values::List(items) = &placeholder.values {
-            found[slot] = items
-                .iter()
-                .map(|item| Match {
-                    captures: Vec::new(),
-                    value: item.clone(),
-                })
-                .collect();
+        match &placeholder.values {
+            Values::List(items) => {
+                found[slot] = items
+                    .iter()
+                    .map(|item| Match {
+                        captures: Vec::new(),
+                        value: item.clone(),
+                    })
+                    .collect();
+            }
+            Values::Pattern(pattern) => {
+                slots.push(slot);
+                named.push(Named {
+                    pattern,
+                    written: placeholder.to_string(),
+                });
+            }
         }
     }
-    for name in referenced(placeholders) {
-        let (slots, named): (Vec<usize>, Vec<Named>) = placeholders
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, placeholder)| match &placeholder.values {
-                Values::Pattern { source, pattern } if source == name => Some((
-                    slot,
-                    Named {
-                        pattern,
-                        written: placeholder.to_string(),
-                    },
-                )),
-                _ => None,
-            })
-            .unzip();
-        let value = sources
-            .iter()
-            .find_map(|(source, value)| (source == name).then_some(value))
-            .ok_or_else(|| ExpandError::UnknownSource(name.to_string()))?;
+    if let Some(first) = named.first() {
+        let Some(value) = value else {
+            return Err(ExpandError::MissingFile {
+                pattern: first.written.clone(),
+            }
+            .into());
+        };
         let written: Vec<String> = named.iter().map(|named| named.written.clone()).collect();
-        let matcher = Matcher::new(name.as_str(), named)
-            .map_err(|_| ExpandError::PatternsTooLarge { patterns: written })?;
+        let matcher =
+            Matcher::new(named).map_err(|_| ExpandError::PatternsTooLarge { patterns: written })?;
         for (slot, matches) in slots.into_iter().zip(matcher.find_all(value)?) {
             found[slot] = matches;
         }
@@ -119,19 +110,6 @@ pub fn expand(
         .iter()
         .map(|row| render(template, &slots, row))
         .collect())
-}
-
-/// The sources the template's patterns select from, in template order.
-fn referenced(placeholders: &[Placeholder]) -> Vec<&SourceName> {
-    let mut names: Vec<&SourceName> = Vec::new();
-    for placeholder in placeholders {
-        if let Values::Pattern { source, .. } = &placeholder.values
-            && !names.contains(&source)
-        {
-            names.push(source);
-        }
-    }
-    names
 }
 
 /// All values of one placeholder. A single value is a constant.

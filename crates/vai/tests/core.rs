@@ -3,17 +3,7 @@ use std::path::Path;
 use std::process::Command;
 
 use tempfile::tempdir;
-use vai::{
-    Cmd, Error, SourceName, Strategy, Template, expand, load_config, render_command, render_shell,
-};
-
-fn file() -> Vec<SourceName> {
-    vec!["file".parse().unwrap()]
-}
-
-fn sources(value: &serde_json::Value) -> Vec<(SourceName, serde_json::Value)> {
-    vec![("file".parse().unwrap(), value.clone())]
-}
+use vai::{Cmd, Error, Strategy, Template, expand, load_config, render_command, render_shell};
 
 fn shell(arguments: &[&str]) -> String {
     let owned: Vec<String> = arguments.iter().map(|value| value.to_string()).collect();
@@ -22,8 +12,8 @@ fn shell(arguments: &[&str]) -> String {
 
 fn expand_file(path: &Path, words: &[&str]) -> Vec<Cmd> {
     let value = load_config(path).unwrap();
-    let template = Template::parse(words, &file()).unwrap();
-    expand(&sources(&value), &template, None).unwrap()
+    let template = Template::parse(words).unwrap();
+    expand(Some(&value), &template, None).unwrap()
 }
 
 #[test]
@@ -32,7 +22,7 @@ fn loads_a_datetime_into_a_command() {
     let path = directory.path().join("params.toml");
     fs::write(&path, "when = 2026-08-13\n").unwrap();
 
-    let command = expand_file(&path, &["echo", "%{when}"]);
+    let command = expand_file(&path, &["echo", "%{file:when}"]);
 
     assert_eq!(command[0].argv(), ["echo", "2026-08-13"]);
 }
@@ -46,7 +36,7 @@ fn preserves_key_order_in_both_formats() {
     fs::write(&json_path, r#"{"opts":{"zeta":1,"alpha":2,"mid":3}}"#).unwrap();
 
     for path in [toml_path, json_path] {
-        let commands = expand_file(&path, &["%{opts/*}"]);
+        let commands = expand_file(&path, &["%{file:opts/*}"]);
         let values: Vec<_> = commands.into_iter().map(|command| command.argv()).collect();
         assert_eq!(values, [["1"], ["2"], ["3"]]);
     }
@@ -62,7 +52,7 @@ fn nested_toml_tables_keep_file_order() {
     )
     .unwrap();
 
-    let commands = expand_file(&path, &["%{target/*/name}"]);
+    let commands = expand_file(&path, &["%{file:target/*/name}"]);
     let values: Vec<_> = commands.into_iter().map(|command| command.argv()).collect();
 
     assert_eq!(values, [["wasm"], ["gnu"], ["msvc"]]);
@@ -197,8 +187,8 @@ fn rejects_unknown_config_extensions() {
 fn a_command_splits_off_the_program_and_renders_what_it_would_run() {
     let value = load_config_from("name = \"a b\"\n");
     let command = expand(
-        &sources(&value),
-        &Template::parse(["prog", "sub", "%{name}"], &file()).unwrap(),
+        Some(&value),
+        &Template::parse(["prog", "sub", "%{file:name}"]).unwrap(),
         Some(Strategy::Loop),
     )
     .unwrap()
