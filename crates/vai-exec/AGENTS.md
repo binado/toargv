@@ -1,16 +1,16 @@
 # vai-exec
 
 Running commands and reporting what happens, through
-`run(jobs, &Options, &dyn Observer)`. Free of templates, `Value`, clap, indicatif and
+`run(commands, &Options, &dyn Observer)`. Free of templates, `Value`, clap, indicatif and
 console. It does no printing, signal handling or `process::exit`. The crate is
 `#![forbid(unsafe_code)]`.
 
 ## API
 
-- **`Job`**, **`Stream`** (`Stdout`, `Stderr`), **`Event`** (`Started`, `Output`, `Finished`), **`Observer`** (a blanket
-  impl covers `Fn(Event) + Sync`), **`Options`** (`keep_going`, `Mode`).
-- **`Mode`**: `Sequential`, or `Parallel { workers, capture, log_dir, cancel }`.
-  `Sequential` inherits the terminal and never fires `Output`.
+- **`run`** takes the commands as `Vec<Command>`; a job's `id` in events is its index.
+- **`Stream`** (`Stdout`, `Stderr`), **`Event`** (`Started`, `Output`, `Finished`),
+  **`Observer`** (a blanket impl covers `Fn(Event) + Sync`), **`Options`**
+  (`workers`, `keep_going`, `capture`, `log_dir`, `cancel`).
 - **`Capture`**: `Lines` pipes output into `Output` events; `Log` writes to the log
   file or null.
 - **`Report`**: `outcome` (`Outcome`: `Success`, `Failed`, `Interrupted`), `finished`
@@ -25,13 +25,12 @@ console. It does no printing, signal handling or `process::exit`. The crate is
   registered group, and after a 5 s grace period (only the test-only `VAI_GRACE_MS`
   changes it) SIGKILLs what is left; `kill()` SIGKILLs at once. A group stays
   registered until it is empty, since a grandchild can outlive its leader. Signals go
-  through `nix::killpg`. It lives in `Mode::Parallel`. A failure without `keep_going`
+  through `nix::killpg`. It lives in `Options`. A failure without `keep_going`
   stops only its own run, through a flag local to that run, so a `Cancel` is reusable
   until it is cancelled.
-- **`sequential`** and **`parallel`** — the two `Mode`s behind `run`. `sequential`
-  runs jobs in order with inherited streams and stops at the first failure unless
-  `keep_going`. `parallel` creates the run directory, numbers the logs, and runs the
-  jobs through `pool`, stopping on a failure or an interrupt.
+- **`parallel`** — behind `run`: creates the run directory, numbers the logs, and runs
+  the jobs through `pool`, stopping on a failure or an interrupt. One worker runs them
+  in order.
 - **`pool`** — `run_pool` drains a queue on N scoped threads while a `stopped`
   predicate is false.
 - **`render`** — `render_shell` and `render_command`, quoting with `shlex::try_quote`.
@@ -43,9 +42,9 @@ console. It does no printing, signal handling or `process::exit`. The crate is
 
 - Execution never goes through a shell: each argument is one argument, spawned
   directly. Unix signal termination maps to `128 + signal`.
-- In parallel mode each child has stdin closed and stdout/stderr piped; two reader
-  threads per child emit `Output` events, and the readers end at EOF. A line over
-  64 KiB arrives in pieces.
+- Each child has stdin closed and stdout/stderr piped; two reader threads per child
+  emit `Output` events, and the readers end at EOF. A line over 64 KiB arrives in
+  pieces.
 - With a `log_dir`, each command's raw lines are teed to `<dir>/<UTC stamp>/<n>.log`
   (`n` from 1, zero-padded to the width of the job count; the stamp gains `-2`, `-3`
   on a clash); its first line is `$ ` and the rendered command.

@@ -2,8 +2,8 @@
 
 vai reads one TOML or JSON document and expands a command template against it:
 `%{file:builds/*/target}` and inline lists like `%{a,b,c}` become one command per
-match. It prints the commands as shell lines, or runs them (`-j`), sequentially
-or in parallel. The file is data: nothing in it is executed or interpreted. It
+match. It prints the commands as shell lines, or runs them (`-j`), up to N at
+once. The file is data: nothing in it is executed or interpreted. It
 works with any generator through standard input and process substitution; do not
 add behavior specific to one tool. `README.md` is the user-facing specification.
 
@@ -12,7 +12,7 @@ knows the other; only the binary joins them:
 
 ```text
 vai (bin) ──▶ vai-template   Value + Template + Strategy ─▶ Vec<Expansion>
-          └─▶ vai-exec       Vec<Job> + Options + Observer ─▶ Report
+          └─▶ vai-exec       Vec<Command> + Options + Observer ─▶ Report
 ```
 
 `vai-template` is free of `Command`, argv, processes and clap. `vai-exec` is free

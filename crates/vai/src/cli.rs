@@ -99,7 +99,7 @@ pub enum Mode {
     Run(Run),
 }
 
-/// How [`Mode::Run`] runs the commands: always through the worker pool.
+/// How [`Mode::Run`] runs the commands.
 #[derive(Debug)]
 pub struct Run {
     workers: NonZeroUsize,
@@ -113,17 +113,15 @@ impl Run {
     /// The runner's options, sharing this run's [`Cancel`].
     pub fn options(&self) -> Options {
         Options {
+            workers: self.workers,
             keep_going: self.keep_going,
-            mode: vai_exec::Mode::Parallel {
-                workers: self.workers,
-                capture: if self.progress {
-                    Capture::Log
-                } else {
-                    Capture::Lines
-                },
-                log_dir: self.log_dir.clone(),
-                cancel: self.cancel.clone(),
+            capture: if self.progress {
+                Capture::Log
+            } else {
+                Capture::Lines
             },
+            log_dir: self.log_dir.clone(),
+            cancel: self.cancel.clone(),
         }
     }
 

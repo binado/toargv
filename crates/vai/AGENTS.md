@@ -5,13 +5,12 @@ at most one complete document; merging and overrides are out of scope.
 
 ## Modules
 
-- **`cli`** — clap and `Mode`; `Cli::mode` resolves the flags. `Run` has private
-  fields and only builds `vai_exec::Mode::Parallel`, so the CLI cannot ask for a
-  sequential run. It does not walk paths. Its strategy enum maps onto
-  `vai_template::Strategy`.
-- **`job`** — `Expansion` → `Job` (the first word is the program; none is
-  `MissingCommand`); it sets no label.
-- **`execute`** — `-j`: builds the jobs, picks the observer, installs the `ctrlc`
+- **`cli`** — clap and `Mode`; `Cli::mode` resolves the flags, and `Run` (private
+  fields) builds `vai_exec::Options`. It does not walk paths. Its strategy enum maps
+  onto `vai_template::Strategy`.
+- **`job`** — `Expansion` → `Command` (the first word is the program; none is
+  `MissingCommand`).
+- **`execute`** — `-j`: builds the commands, picks the observer, installs the `ctrlc`
   handler (first signal `terminate`; second `kill`, then exit 130 after a short grace
   so held output can be written; third exit at once), runs, and prints the failure
   report.
@@ -24,7 +23,7 @@ at most one complete document; merging and overrides are out of scope.
 - **`main`** — load once, parse once, expand once, then print or spawn. It contains no
   parsing rules.
 
-`Expansion` → `Job` (`job::job`) has its own errors: `MissingCommand`, `Unquotable`.
+`Expansion` → `Command` (`job::command`) has its own errors: `MissingCommand`, `Unquotable`.
 
 ## CLI surface
 
@@ -65,7 +64,7 @@ with no words: print emits one blank line, `--check` succeeds, and `-j` and `-n`
   the template is empty. Render every line before writing any, so a later unquotable
   argument leaves stdout empty.
 - **`-j` runs the `Command` that `-n` prints** (`render_command`), so the two cannot
-  drift apart. `job::job` renders the words with `render_shell` first, so a NUL value
+  drift apart. `job::command` renders the words with `render_shell` first, so a NUL value
   fails `-n` and `-j` before anything runs.
 - **`-j` output** is grouped by the `Stream` observer. Each stream of each command is a
   `Slot`: empty, held in an unnamed `tempfile`, or direct. On `Finished` the held files

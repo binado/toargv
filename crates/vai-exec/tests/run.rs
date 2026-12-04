@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tempfile::tempdir;
-use vai_exec::{Cancel, Capture, Error, Event, Job, Mode, Options, Outcome, Stream, run};
+use vai_exec::{Cancel, Capture, Error, Event, Options, Outcome, Stream, run};
 
 /// Events as plain strings, in the order they arrived.
 #[derive(Default)]
@@ -29,9 +29,7 @@ impl Recorder {
 impl vai_exec::Observer for Recorder {
     fn event(&self, event: Event<'_>) {
         self.push(match event {
-            Event::Started {
-                id, line, label, ..
-            } => format!("start {id} {line} {label:?}"),
+            Event::Started { id, line, .. } => format!("start {id} {line}"),
             Event::Output { id, stream, line } => {
                 let stream = match stream {
                     Stream::Stdout => "out",
@@ -48,51 +46,35 @@ impl vai_exec::Observer for Recorder {
     }
 }
 
-fn sh(script: &str) -> Job {
+fn sh(script: &str) -> Command {
     let mut command = Command::new("sh");
     command.args(["-c", script]);
-    Job {
-        command,
-        label: None,
-    }
-}
-
-fn labelled(script: &str, label: &str) -> Job {
-    Job {
-        label: Some(label.to_owned()),
-        ..sh(script)
-    }
-}
-
-fn sequential(keep_going: bool) -> Options {
-    Options {
-        keep_going,
-        mode: Mode::Sequential,
-    }
+    command
 }
 
 fn parallel(workers: usize, capture: Capture, log_dir: Option<&Path>) -> Options {
     Options {
+        workers: NonZeroUsize::new(workers).unwrap(),
         keep_going: false,
-        mode: Mode::Parallel {
-            workers: NonZeroUsize::new(workers).unwrap(),
-            capture,
-            log_dir: log_dir.map(Path::to_owned),
-            cancel: Cancel::new(),
-        },
+        capture,
+        log_dir: log_dir.map(Path::to_owned),
+        cancel: Cancel::new(),
     }
 }
 
-/// One worker with streamed output, ended through `cancel`.
+/// One worker with line capture.
+fn one_worker(keep_going: bool) -> Options {
+    Options {
+        keep_going,
+        ..parallel(1, Capture::Lines, None)
+    }
+}
+
+/// One worker with line capture, ended through `cancel`.
 fn cancellable(cancel: &Cancel) -> Options {
     Options {
-        keep_going: false,
-        mode: Mode::Parallel {
-            workers: NonZeroUsize::new(1).unwrap(),
-            capture: Capture::Lines,
-            log_dir: None,
-            cancel: cancel.clone(),
-        },
+        cancel: cancel.clone(),
+        ..one_worker(false)
     }
 }
 
@@ -101,12 +83,12 @@ fn signal_of(report: &vai_exec::Report) -> Option<i32> {
 }
 
 #[test]
-fn sequential_runs_in_order_and_reports_each_command() {
+fn one_worker_runs_in_order_and_reports_each_command() {
     let recorder = Recorder::default();
 
     let report = run(
-        vec![sh("true"), labelled("exit 0", "b")],
-        &sequential(false),
+        vec![sh("true"), sh("exit 0")],
+        &one_worker(false),
         &recorder,
     )
     .unwrap();
@@ -115,9 +97,9 @@ fn sequential_runs_in_order_and_reports_each_command() {
     assert_eq!(
         recorder.events(),
         [
-            "start 0 sh -c true None",
+            "start 0 sh -c true",
             "end 0 Some(0)",
-            "start 1 sh -c 'exit 0' Some(\"b\")",
+            "start 1 sh -c 'exit 0'",
             "end 1 Some(0)",
         ]
     );
@@ -127,10 +109,10 @@ fn sequential_runs_in_order_and_reports_each_command() {
 }
 
 #[test]
-fn sequential_stops_at_the_first_failure() {
+fn one_worker_stops_at_the_first_failure() {
     let report = run(
         vec![sh("true"), sh("exit 3"), sh("true")],
-        &sequential(false),
+        &one_worker(false),
         &Recorder::default(),
     )
     .unwrap();
@@ -148,7 +130,7 @@ fn sequential_stops_at_the_first_failure() {
 fn keep_going_runs_every_command() {
     let report = run(
         vec![sh("exit 2"), sh("true"), sh("exit 5")],
-        &sequential(true),
+        &one_worker(true),
         &Recorder::default(),
     )
     .unwrap();
@@ -161,13 +143,10 @@ fn keep_going_runs_every_command() {
 
 #[test]
 fn a_command_that_cannot_start_is_a_failed_finish() {
-    let missing = Job {
-        command: Command::new("/nonexistent/vai-exec-test"),
-        label: None,
-    };
+    let missing = Command::new("/nonexistent/vai-exec-test");
     let recorder = Recorder::default();
 
-    let report = run(vec![missing, sh("true")], &sequential(true), &recorder).unwrap();
+    let report = run(vec![missing, sh("true")], &one_worker(true), &recorder).unwrap();
 
     assert_eq!(report.outcome, Outcome::Failed);
     let Err(Error::Execute { program, .. }) = &report.finished[0].result else {
@@ -184,15 +163,7 @@ fn an_argument_with_a_nul_byte_is_a_command_that_cannot_start() {
     let mut command = Command::new("sh");
     command.arg("with\0nul");
 
-    let report = run(
-        vec![Job {
-            command,
-            label: None,
-        }],
-        &sequential(false),
-        &Recorder::default(),
-    )
-    .unwrap();
+    let report = run(vec![command], &one_worker(false), &Recorder::default()).unwrap();
 
     assert_eq!(report.outcome, Outcome::Failed);
     assert!(matches!(
@@ -216,7 +187,7 @@ fn lines_capture_reports_each_stream_without_ordering_them() {
     let mut events = recorder.events();
     assert_eq!(
         events.first().unwrap(),
-        "start 0 sh -c 'echo out; echo err >&2' None"
+        "start 0 sh -c 'echo out; echo err >&2'"
     );
     assert_eq!(events.last().unwrap(), "end 0 Some(0)");
     events.sort();
@@ -238,7 +209,7 @@ fn log_capture_emits_no_output_events() {
 
     assert_eq!(
         recorder.events(),
-        ["start 0 sh -c 'echo out' None", "end 0 Some(0)"]
+        ["start 0 sh -c 'echo out'", "end 0 Some(0)"]
     );
     let log = report.finished[0].log.as_ref().unwrap();
     assert_eq!(

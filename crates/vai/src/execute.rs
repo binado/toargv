@@ -35,9 +35,9 @@ pub enum Exit {
 /// Output is grouped per command and written when it finishes, or with `--progress`
 /// replaced by a spinner per command.
 pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, Error> {
-    let jobs = expansions
+    let commands = expansions
         .iter()
-        .map(job::job)
+        .map(job::command)
         .collect::<Result<Vec<_>, _>>()?;
     let progress = run.progress();
 
@@ -53,7 +53,7 @@ pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, E
     } else {
         Box::new(Stream::new())
     };
-    let report = vai_exec::run(jobs, &run.options(), observer.as_ref())?;
+    let report = vai_exec::run(commands, &run.options(), observer.as_ref())?;
     // Release the spinners before anything else is written to stderr.
     drop(observer);
 
