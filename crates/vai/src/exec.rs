@@ -3,15 +3,17 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::children::{Registry, install_signal_handler};
 use crate::cli::ExecOptions;
+use crate::pool::{Stop, lock, run_pool};
 use crate::style;
 use console::Style;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
+use std::sync::Arc;
 use vai::{Cmd, Error, render_command};
 
 /// How a run of commands ended.
@@ -21,7 +23,7 @@ pub enum Outcome {
     Success,
     /// A command exited unsuccessfully; this is the first such status.
     Failed(ExitStatus),
-    /// The run was interrupted with Ctrl-C.
+    /// The run was interrupted by Ctrl-C, SIGTERM or SIGHUP.
     Interrupted,
 }
 
@@ -85,73 +87,65 @@ fn spawn_error(command: &Command, source: io::Error) -> Error {
 /// `<log_dir>/<UTC time>/<NNN>.log`, one file per command, whose first line is
 /// the rendered command. Standard input is closed for every command. Without
 /// `keep_going`, the first failure stops new commands from starting and running
-/// ones are left to finish. "First" is completion order. Ctrl-C does the same
-/// and returns [`Outcome::Interrupted`].
+/// ones are left to finish. "First" is completion order. Ctrl-C, SIGTERM and
+/// SIGHUP terminate the running commands' process groups (SIGTERM, then SIGKILL
+/// after a grace period) and return [`Outcome::Interrupted`].
 ///
 /// With `progress`, nothing is streamed. A spinner per command is shown
 /// instead, and each command's output goes to its log, or is discarded when
 /// there is no `log_dir`.
 pub fn run_parallel(
     commands: &[Cmd],
-    jobs: NonZeroUsize,
+    workers: NonZeroUsize,
     keep_going: bool,
     progress: bool,
     log_dir: Option<&Path>,
 ) -> Result<Outcome, Error> {
     let prepared = prepare(commands)?;
-    let total = prepared.len();
     let run_dir = log_dir.map(create_run_dir).transpose()?;
     if progress && run_dir.is_none() {
         style::warning(
             "no log directory set, command output is discarded; use --log-dir to keep it",
         );
     }
-    let width = total.to_string().len();
-    let queue = Mutex::new(prepared.into_iter().zip(commands).enumerate().map(
-        |(index, ((command, line), cmd))| {
-            Job {
+    let width = prepared.len().to_string().len();
+    let jobs =
+        prepared
+            .into_iter()
+            .zip(commands)
+            .enumerate()
+            .map(|(index, ((command, line), cmd))| Job {
                 log: run_dir
                     .as_ref()
                     .map(|dir| dir.join(format!("{:0width$}.log", index + 1))),
                 label: cmd.label().map(str::to_owned),
                 command,
                 line,
-            }
-        },
-    ));
+            });
 
-    let stop = Arc::new(AtomicBool::new(false));
-    let interrupted = Arc::new(AtomicBool::new(false));
-    install_interrupt_handler(&stop, &interrupted);
+    let stop = Stop::new();
+    let registry = Arc::new(Registry::new(stop.clone()));
+    install_signal_handler(&stop, &registry);
 
     let ui = if progress {
         Ui::Progress(Box::new(View::new()))
     } else {
         Ui::Stream(Mutex::new(()))
     };
-    let finished = Mutex::new(Vec::with_capacity(total));
-    thread::scope(|scope| {
-        for _ in 0..jobs.get().min(total) {
-            scope.spawn(|| {
-                while !stop.load(Ordering::SeqCst) {
-                    let Some(job) = lock(&queue).next() else {
-                        break;
-                    };
-                    let stop_if = |failed: bool| {
-                        if failed && !keep_going {
-                            stop.store(true, Ordering::SeqCst);
-                        }
-                    };
-                    let done = job.run(&ui, &|status| stop_if(!status.success()));
-                    stop_if(done.failed());
-                    lock(&finished).push(done);
-                }
-            });
-        }
+    let finished = run_pool(workers, jobs, &stop, |job, stop| {
+        let stop_if = |failed: bool| {
+            if failed && !keep_going {
+                stop.request();
+            }
+        };
+        let done = job.run(&ui, &registry, &|status| stop_if(!status.success()));
+        stop_if(done.failed());
+        done
     });
 
-    let finished = finished.into_inner().unwrap_or_else(|e| e.into_inner());
-    let interrupted = interrupted.load(Ordering::SeqCst);
+    // Commands that outlive their leader are still being killed.
+    registry.settle();
+    let interrupted = stop.is_interrupted();
     if !interrupted {
         report_failures(&finished, progress);
         if progress && run_dir.is_none() && finished.iter().any(Finished::failed) {
@@ -257,13 +251,13 @@ enum Ui {
 
 impl Job {
     /// Runs the command. `on_exit` may hear its status before this returns.
-    fn run(mut self, ui: &Ui, on_exit: &dyn Fn(&ExitStatus)) -> Finished {
+    fn run(mut self, ui: &Ui, registry: &Registry, on_exit: &dyn Fn(&ExitStatus)) -> Finished {
         let result = match ui {
-            Ui::Stream(output) => self.stream(output, on_exit),
+            Ui::Stream(output) => self.stream(output, registry, on_exit),
             Ui::Progress(view) => {
                 let bar = view.start(&self.line);
                 let started = Instant::now();
-                let result = self.capture();
+                let result = self.capture(registry);
                 view.finish(
                     &bar,
                     &self.line,
@@ -298,7 +292,7 @@ impl Job {
     }
 
     /// Sends both streams to the log, or discards them without one.
-    fn capture(&mut self) -> Result<ExitStatus, Error> {
+    fn capture(&mut self, registry: &Registry) -> Result<ExitStatus, Error> {
         let (stdout, stderr) = match self.create_log()? {
             Some(file) => {
                 let log_error = |source| Error::Log {
@@ -313,9 +307,14 @@ impl Job {
         self.command
             .stdin(Stdio::null())
             .stdout(stdout)
-            .stderr(stderr)
-            .spawn()
-            .and_then(|mut child| child.wait())
+            .stderr(stderr);
+        registry
+            .spawn(&mut self.command)
+            .and_then(|mut child| {
+                let status = child.wait();
+                registry.reaped();
+                status
+            })
             .map_err(|source| spawn_error(&self.command, source))
     }
 
@@ -325,6 +324,7 @@ impl Job {
     fn stream(
         &mut self,
         output: &Mutex<()>,
+        registry: &Registry,
         on_exit: &dyn Fn(&ExitStatus),
     ) -> Result<ExitStatus, Error> {
         let sink = Sink {
@@ -333,12 +333,12 @@ impl Job {
             log: self.create_log()?.map(Mutex::new),
         };
 
-        let mut child = self
-            .command
+        self.command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .stderr(Stdio::piped());
+        let mut child = registry
+            .spawn(&mut self.command)
             .map_err(|source| spawn_error(&self.command, source))?;
         let stdout = child.stdout.take().expect("stdout is piped");
         let stderr = child.stderr.take().expect("stderr is piped");
@@ -348,6 +348,7 @@ impl Job {
             scope.spawn(|| sink.pump(Stream::Stdout, stdout));
             scope.spawn(|| sink.pump(Stream::Stderr, stderr));
             let status = child.wait();
+            registry.reaped();
             if let Ok(status) = &status {
                 on_exit(status);
             }
@@ -484,21 +485,6 @@ fn read_tail(log: &Path) -> io::Result<Vec<String>> {
         .collect())
 }
 
-/// Ctrl-C stops new commands from starting. Running commands share the
-/// terminal's process group, so they receive the interrupt themselves and vai
-/// waits for them. A second Ctrl-C exits at once.
-fn install_interrupt_handler(stop: &Arc<AtomicBool>, interrupted: &Arc<AtomicBool>) {
-    let stop = Arc::clone(stop);
-    let interrupted = Arc::clone(interrupted);
-    // Without the handler, Ctrl-C keeps its default effect of ending vai at once.
-    let _ = ctrlc::set_handler(move || {
-        if interrupted.swap(true, Ordering::SeqCst) {
-            std::process::exit(130);
-        }
-        stop.store(true, Ordering::SeqCst);
-    });
-}
-
 /// Creates `<logs>/<UTC timestamp>/`, adding `-2`, `-3`, ... when a run in the
 /// same second already used the name.
 fn create_run_dir(logs: &Path) -> Result<PathBuf, Error> {
@@ -551,8 +537,4 @@ fn civil_from_days(days: u64) -> (u64, u64, u64) {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + u64::from(month <= 2);
     (year, month, day)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }

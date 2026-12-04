@@ -1213,3 +1213,192 @@ fn patterns_too_large_to_match_together_fail_cleanly() {
         "the template's 8 patterns are too large to match together",
     );
 }
+
+#[cfg(unix)]
+mod signals {
+    use super::*;
+    use std::process::{Child, ExitStatus};
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
+    const WAIT: Duration = Duration::from_secs(15);
+
+    /// Starts `vai --exec --jobs 2` over two commands that run `script` with
+    /// their key as `$0` and `dir` as `$1`.
+    fn spawn_vai(config: &str, dir: &Path, script: &str, grace_ms: &str) -> Child {
+        command(&[
+            config, "--exec", "--jobs", "2", "--", "sh", "-c", script, "%{k:n/*}",
+        ])
+        .arg(dir)
+        .env("VAI_GRACE_MS", grace_ms)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+    }
+
+    fn fixture() -> (TempDir, String, PathBuf) {
+        let (directory, config) = super::fixture("[n]\na = 1\nb = 2\n");
+        let pids = directory.path().join("pids");
+        fs::create_dir(&pids).unwrap();
+        (directory, config, pids)
+    }
+
+    fn signal(pid: u32, name: &str) {
+        let status = Command::new("kill")
+            .arg(format!("-{name}"))
+            .arg(pid.to_string())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    fn alive(pid: u32) -> bool {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    /// The pids the two commands wrote, once both have.
+    fn recorded_pids(dir: &Path) -> Vec<u32> {
+        let start = Instant::now();
+        loop {
+            let pids: Vec<u32> = ["a", "b"]
+                .iter()
+                .filter_map(|name| fs::read_to_string(dir.join(name)).ok())
+                .filter_map(|text| text.trim().parse().ok())
+                .collect();
+            if pids.len() == 2 {
+                return pids;
+            }
+            assert!(start.elapsed() < WAIT, "commands never recorded their pids");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn wait_exit(child: &mut Child) -> ExitStatus {
+        let start = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(start.elapsed() < WAIT, "vai did not exit");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[track_caller]
+    fn assert_gone(pids: &[u32]) {
+        let start = Instant::now();
+        while pids.iter().any(|&pid| alive(pid)) {
+            assert!(start.elapsed() < WAIT, "processes {pids:?} are still alive");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn sigterm_terminates_running_commands() {
+        let (_directory, config, pids) = fixture();
+        let mut vai = spawn_vai(&config, &pids, "echo $$ > \"$1/$0\"; exec sleep 60", "5000");
+        let children = recorded_pids(&pids);
+
+        let start = Instant::now();
+        signal(vai.id(), "TERM");
+
+        assert_eq!(wait_exit(&mut vai).code(), Some(130));
+        assert!(start.elapsed() < Duration::from_secs(4));
+        assert_gone(&children);
+    }
+
+    #[test]
+    fn sighup_terminates_running_commands() {
+        let (_directory, config, pids) = fixture();
+        let mut vai = spawn_vai(&config, &pids, "echo $$ > \"$1/$0\"; exec sleep 60", "5000");
+        let children = recorded_pids(&pids);
+
+        signal(vai.id(), "HUP");
+
+        assert_eq!(wait_exit(&mut vai).code(), Some(130));
+        assert_gone(&children);
+    }
+
+    #[test]
+    fn grandchildren_are_terminated_too() {
+        let (_directory, config, pids) = fixture();
+        let mut vai = spawn_vai(
+            &config,
+            &pids,
+            "sleep 60 & echo $! > \"$1/$0\"; wait",
+            "5000",
+        );
+        let grandchildren = recorded_pids(&pids);
+
+        signal(vai.id(), "TERM");
+
+        assert_eq!(wait_exit(&mut vai).code(), Some(130));
+        assert_gone(&grandchildren);
+    }
+
+    #[test]
+    fn a_descendant_outliving_its_leader_is_still_killed() {
+        let (_directory, config, pids) = fixture();
+        // The leader exits on SIGTERM; its child ignores it and keeps the
+        // output pipes open.
+        let mut vai = spawn_vai(
+            &config,
+            &pids,
+            "sh -c 'trap \"\" TERM; echo $$ > \"$0/$1\"; while :; do sleep 1; done' \"$1\" \"$0\" & wait",
+            "300",
+        );
+        let descendants = recorded_pids(&pids);
+
+        signal(vai.id(), "TERM");
+
+        assert_eq!(wait_exit(&mut vai).code(), Some(130));
+        assert_gone(&descendants);
+    }
+
+    #[test]
+    fn a_command_ignoring_sigterm_is_killed_after_the_grace_period() {
+        let (_directory, config, pids) = fixture();
+        let mut vai = spawn_vai(
+            &config,
+            &pids,
+            "trap '' TERM; echo $$ > \"$1/$0\"; while :; do sleep 1; done",
+            "300",
+        );
+        let children = recorded_pids(&pids);
+
+        let start = Instant::now();
+        signal(vai.id(), "TERM");
+
+        assert_eq!(wait_exit(&mut vai).code(), Some(130));
+        assert!(start.elapsed() >= Duration::from_millis(300));
+        assert_gone(&children);
+    }
+
+    #[test]
+    fn a_second_signal_kills_at_once() {
+        let (_directory, config, pids) = fixture();
+        let mut vai = spawn_vai(
+            &config,
+            &pids,
+            "trap '' TERM; echo $$ > \"$1/$0\"; while :; do sleep 1; done",
+            "60000",
+        );
+        let children = recorded_pids(&pids);
+
+        let start = Instant::now();
+        signal(vai.id(), "TERM");
+        sleep(Duration::from_millis(200));
+        signal(vai.id(), "TERM");
+
+        assert_eq!(wait_exit(&mut vai).code(), Some(130));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert_gone(&children);
+    }
+}

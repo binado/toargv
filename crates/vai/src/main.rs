@@ -1,5 +1,7 @@
+mod children;
 mod cli;
 mod exec;
+mod pool;
 mod style;
 
 use std::process::{self, Command, ExitStatus};
