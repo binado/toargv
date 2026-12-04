@@ -12,4 +12,4 @@ mod state;
 
 pub use paths::{Paths, PathsError};
 pub use schedule::{Start, schedule};
-pub use state::{End, Job, State, StateError};
+pub use state::{Cancellation, End, Job, State, StateError};
