@@ -1,6 +1,6 @@
-//! How `-j` looks: grouped output, spinners and the
-//! failure report. Everything here listens to the runner's events or reads its
-//! report; none of it decides what runs.
+//! How `-j` looks: grouped output, spinners and the failure report. Everything
+//! here listens to the runner's events or reads its report; none of it decides
+//! what runs.
 
 mod progress;
 mod report;

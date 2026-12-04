@@ -48,7 +48,7 @@ pub struct Cli {
     #[arg(short = 'j', long, value_name = "N")]
     pub jobs: Option<NonZeroUsize>,
 
-    /// Show a spinner per command instead of streaming output (--jobs only).
+    /// Show a spinner per command instead of its output (--jobs only).
     ///
     /// Output is not shown: it goes to the logs given by --log-dir, else it is discarded.
     #[arg(long, short = 'p', requires = "jobs", conflicts_with = "check")]
@@ -99,13 +99,48 @@ pub enum Mode {
     Run(Run),
 }
 
-/// How [`Mode::Run`] runs the commands.
+/// How [`Mode::Run`] runs the commands: always through the worker pool.
 #[derive(Debug)]
 pub struct Run {
-    /// What the runner does.
-    pub options: Options,
-    /// Show spinners instead of streaming the output.
-    pub progress: bool,
+    workers: NonZeroUsize,
+    keep_going: bool,
+    progress: bool,
+    log_dir: Option<PathBuf>,
+    cancel: Cancel,
+}
+
+impl Run {
+    /// The runner's options, sharing this run's [`Cancel`].
+    pub fn options(&self) -> Options {
+        Options {
+            keep_going: self.keep_going,
+            mode: vai_exec::Mode::Parallel {
+                workers: self.workers,
+                capture: if self.progress {
+                    Capture::Log
+                } else {
+                    Capture::Lines
+                },
+                log_dir: self.log_dir.clone(),
+                cancel: self.cancel.clone(),
+            },
+        }
+    }
+
+    /// Show spinners instead of the commands' output.
+    pub fn progress(&self) -> bool {
+        self.progress
+    }
+
+    /// Whether each command's output is also written to a log file.
+    pub fn logs(&self) -> bool {
+        self.log_dir.is_some()
+    }
+
+    /// Ends the run from another thread.
+    pub fn cancel(&self) -> &Cancel {
+        &self.cancel
+    }
 }
 
 impl Cli {
@@ -139,22 +174,12 @@ impl Cli {
     }
 
     fn run_options(&self, workers: NonZeroUsize) -> Run {
-        let mode = vai_exec::Mode::Parallel {
+        Run {
             workers,
-            capture: if self.progress {
-                Capture::Log
-            } else {
-                Capture::Lines
-            },
+            keep_going: self.keep_going,
+            progress: self.progress,
             log_dir: self.log_dir.clone(),
             cancel: Cancel::new(),
-        };
-        Run {
-            options: Options {
-                keep_going: self.keep_going,
-                mode,
-            },
-            progress: self.progress,
         }
     }
 }

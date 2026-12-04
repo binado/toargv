@@ -937,6 +937,122 @@ fn log_dir_flag_without_jobs_is_a_usage_error() {
 
 #[cfg(unix)]
 #[test]
+fn one_job_writes_logs_from_the_flag_or_the_environment() {
+    let (directory, config) = fixture("");
+    let flag = directory.path().join("from-flag");
+
+    let from_flag = vai(&[
+        &config,
+        "-j",
+        "1",
+        "--log-dir",
+        flag.to_str().unwrap(),
+        "--",
+        "echo",
+        "hi",
+    ]);
+    let from_env = vai_logged(directory.path(), &[&config, "-j", "1", "--", "echo", "hi"]);
+
+    for (output, logs) in [(from_flag, flag), (from_env, directory.path().join("logs"))] {
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with("logs: "), "{stderr}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), "hi\n");
+        let [run] = &fs::read_dir(&logs).unwrap().collect::<Vec<_>>()[..] else {
+            panic!("expected one run directory in {}", logs.display());
+        };
+        let log = run.as_ref().unwrap().path().join("1.log");
+        assert_eq!(fs::read_to_string(log).unwrap(), "$ echo hi\nhi\n");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_write_each_commands_stdout_then_its_stderr() {
+    let (directory, config) = fixture("[n]\na = \"a\"\nb = \"b\"\n");
+    let combined = directory.path().join("combined");
+    let file = fs::File::create(&combined).unwrap();
+
+    let status = command(&[
+        &config,
+        "-j",
+        "2",
+        "--",
+        "sh",
+        "-c",
+        "echo $0-err >&2; echo $0-out1; sleep 0.1; echo $0-out2",
+        "%{file:n/*}",
+    ])
+    .stdout(file.try_clone().unwrap())
+    .stderr(file)
+    .status()
+    .unwrap();
+
+    assert!(status.success());
+    let text = fs::read_to_string(combined).unwrap();
+    let group = |name: &str| format!("{name}-out1\n{name}-out2\n{name}-err\n");
+    assert!(
+        text == group("a") + &group("b") || text == group("b") + &group("a"),
+        "{text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_write_commands_in_the_order_they_finish() {
+    let (_directory, config) = fixture("script = [\"sleep 0.5; echo slow\", \"echo fast\"]\n");
+
+    let output = vai(&[&config, "-j", "2", "--", "sh", "-c", "%{file:script/*}"]);
+
+    assert_stdout(output, "fast\nslow\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_write_output_as_it_arrives_and_warn_once_without_temporary_files() {
+    let (directory, config) = fixture(TARGETS);
+
+    let output = command(&[
+        &config,
+        "-j",
+        "2",
+        "--",
+        "sh",
+        "-c",
+        "echo out $0; echo err $0 >&2",
+        "%{file:target/*}",
+    ])
+    .env("TMPDIR", directory.path().join("missing"))
+    .output()
+    .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    let mut out = lines(&output.stdout);
+    out.sort();
+    assert_eq!(out, ["out wasm32", "out x86_64"]);
+    let err = lines(&output.stderr);
+    let warnings = err
+        .iter()
+        .filter(|line| line.starts_with("warning:"))
+        .count();
+    assert_eq!(warnings, 1, "{err:?}");
+    assert!(err.contains(&"err wasm32".to_owned()), "{err:?}");
+    assert!(err.contains(&"err x86_64".to_owned()), "{err:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_final_newline_does_not_join_two_commands() {
+    let (_directory, config) =
+        fixture("script = [\"printf a; printf x >&2\", \"printf b; printf y >&2\"]\n");
+
+    let output = vai(&[&config, "-j", "1", "--", "sh", "-c", "%{file:script/*}"]);
+
+    assert_eq!(String::from_utf8(output.stderr.clone()).unwrap(), "x\ny\n");
+    assert_stdout(output, "a\nb\n");
+}
+
+#[cfg(unix)]
+#[test]
 fn jobs_stops_starting_commands_after_a_failure() {
     let (directory, config) = fixture("script = [\"touch first; exit 4\", \"touch second\"]\n");
 
@@ -1280,7 +1396,7 @@ mod signals {
         .arg(dir)
         .env("VAI_GRACE_MS", grace_ms)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap()
@@ -1339,6 +1455,15 @@ mod signals {
         }
     }
 
+    /// The lines vai wrote to its stdout, sorted, once it has exited.
+    fn stdout_lines(child: &mut Child) -> Vec<String> {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut text).unwrap();
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        lines.sort();
+        lines
+    }
+
     #[track_caller]
     fn assert_gone(pids: &[u32]) {
         let start = Instant::now();
@@ -1349,9 +1474,14 @@ mod signals {
     }
 
     #[test]
-    fn sigterm_terminates_running_commands() {
+    fn sigterm_terminates_running_commands_and_writes_their_output() {
         let (_directory, config, pids) = fixture();
-        let mut vai = spawn_vai(&config, &pids, "echo $$ > \"$1/$0\"; exec sleep 60", "5000");
+        let mut vai = spawn_vai(
+            &config,
+            &pids,
+            "echo started-$0; echo $$ > \"$1/$0\"; exec sleep 60",
+            "5000",
+        );
         let children = recorded_pids(&pids);
 
         let start = Instant::now();
@@ -1360,6 +1490,7 @@ mod signals {
         assert_eq!(wait_exit(&mut vai).code(), Some(130));
         assert!(start.elapsed() < Duration::from_secs(4));
         assert_gone(&children);
+        assert_eq!(stdout_lines(&mut vai), ["started-a", "started-b"]);
     }
 
     #[test]
@@ -1430,12 +1561,12 @@ mod signals {
     }
 
     #[test]
-    fn a_second_signal_kills_at_once() {
+    fn a_second_signal_kills_at_once_and_still_writes_the_output() {
         let (_directory, config, pids) = fixture();
         let mut vai = spawn_vai(
             &config,
             &pids,
-            "trap '' TERM; echo $$ > \"$1/$0\"; while :; do sleep 1; done",
+            "trap '' TERM; echo started-$0; echo $$ > \"$1/$0\"; while :; do sleep 1; done",
             "60000",
         );
         let children = recorded_pids(&pids);
@@ -1448,6 +1579,7 @@ mod signals {
         assert_eq!(wait_exit(&mut vai).code(), Some(130));
         assert!(start.elapsed() < Duration::from_secs(10));
         assert_gone(&children);
+        assert_eq!(stdout_lines(&mut vai), ["started-a", "started-b"]);
     }
 }
 

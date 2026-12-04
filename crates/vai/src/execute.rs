@@ -1,6 +1,8 @@
 //! `-j`: run the expansions and show what happens.
 
 use std::process::ExitStatus;
+use std::thread;
+use std::time::Duration;
 
 use vai_template::Expansion;
 
@@ -8,10 +10,14 @@ use crate::error::Error;
 use crate::job;
 use crate::style;
 use crate::ui::{self, Progress, Stream};
-use vai_exec::{Finished, Mode, Observer, Outcome};
+use vai_exec::{Finished, Observer, Outcome};
 
 /// The shell convention for termination by SIGINT.
 pub const INTERRUPTED: i32 = 130;
+
+/// How long a second signal waits for the killed commands' held output to be
+/// written before vai exits anyway.
+const FLUSH_GRACE: Duration = Duration::from_secs(1);
 
 /// How the run ended, as far as the exit status is concerned.
 #[derive(Debug)]
@@ -33,16 +39,10 @@ pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, E
         .iter()
         .map(job::job)
         .collect::<Result<Vec<_>, _>>()?;
-    let crate::cli::Run { options, progress } = run;
+    let progress = run.progress();
 
-    let Mode::Parallel {
-        log_dir, cancel, ..
-    } = &options.mode
-    else {
-        unreachable!("the CLI always runs commands through the worker pool");
-    };
-    install_signal_handler(cancel);
-    if progress && log_dir.is_none() {
+    install_signal_handler(run.cancel());
+    if progress && !run.logs() {
         style::warning(
             "no log directory set, command output is discarded; use --log-dir to keep it",
         );
@@ -53,7 +53,7 @@ pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, E
     } else {
         Box::new(Stream::new())
     };
-    let report = vai_exec::run(jobs, &options, observer.as_ref())?;
+    let report = vai_exec::run(jobs, &run.options(), observer.as_ref())?;
     // Release the spinners before anything else is written to stderr.
     drop(observer);
 
@@ -72,7 +72,7 @@ pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, E
     if interrupted {
         return Ok(Exit::Interrupted);
     }
-    // Only the first failure is returned; the others were listed above.
+    // Every failure was listed above; the first decides the exit status.
     match report.finished.into_iter().find(Finished::failed) {
         None => Ok(Exit::Success),
         Some(first) => match first.result {
@@ -83,19 +83,25 @@ pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, E
 }
 
 /// The first SIGINT, SIGTERM or SIGHUP stops new commands and terminates the
-/// running ones; the next one kills them and exits.
+/// running ones. The second kills them, so their pipes close and their held
+/// output is written as the run ends, and exits after [`FLUSH_GRACE`] if the run
+/// has not ended by then. A third exits at once.
 fn install_signal_handler(cancel: &vai_exec::Cancel) {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let cancel = cancel.clone();
     let signals = AtomicUsize::new(0);
     // Without the handler, a signal keeps its default effect of ending vai at once.
-    let _ = ctrlc::set_handler(move || {
-        if signals.fetch_add(1, Ordering::SeqCst) == 0 {
-            cancel.terminate();
-        } else {
+    let _ = ctrlc::set_handler(move || match signals.fetch_add(1, Ordering::SeqCst) {
+        0 => cancel.terminate(),
+        1 => {
             cancel.kill();
-            std::process::exit(INTERRUPTED);
+            // The handler thread must stay free for a third signal.
+            thread::spawn(|| {
+                thread::sleep(FLUSH_GRACE);
+                std::process::exit(INTERRUPTED);
+            });
         }
+        _ => std::process::exit(INTERRUPTED),
     });
 }
