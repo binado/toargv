@@ -20,3 +20,10 @@ git_tag_enable = true
 git_tag_name = "vai-exec-v{{ version }}"
 git_release_enable = true
 git_release_name = "vai-exec v{{ version }}"
+
+[[package]]
+name = "vai-proto"
+git_tag_enable = true
+git_tag_name = "vai-proto-v{{ version }}"
+git_release_enable = true
+git_release_name = "vai-proto v{{ version }}"

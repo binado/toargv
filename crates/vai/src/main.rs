@@ -13,7 +13,7 @@ use std::os::unix::process::ExitStatusExt;
 
 use clap::Parser;
 
-use cli::{Cli, Input};
+use cli::{Cli, Command, Input, RunArgs};
 use error::Error;
 use execute::{Exit, INTERRUPTED, execute};
 
@@ -32,8 +32,15 @@ fn main() {
 }
 
 fn run(cli: &Cli) -> Result<Exit, Error> {
-    let commands = input::parse(&read(cli.input())?)?;
-    execute(commands, cli.mode())
+    match &cli.command {
+        Command::Run(args) => run_batch(args),
+        planned => Err(Error::NotImplemented(planned.name())),
+    }
+}
+
+fn run_batch(args: &RunArgs) -> Result<Exit, Error> {
+    let commands = input::parse(&read(args.input())?)?;
+    execute(commands, args.mode())
 }
 
 /// Reads the whole command list, so every line is checked before anything runs.

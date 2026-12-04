@@ -8,15 +8,25 @@ directly, never through a shell. It works with any producer of argv arrays (`axe
 lives in a separate project, [axes](https://github.com/binado/axes), and must not
 come back here. `README.md` is the user-facing specification.
 
-Two crates under `crates/`, each with its own `AGENTS.md`:
+Four crates under `crates/`, each with its own `AGENTS.md`:
 
 ```text
-vai (bin) ──▶ vai-exec   Vec<Command> + Options + Observer ─▶ Report
+vai (bin) ──▶ vai-exec    Vec<Command> + Options + Observer ─▶ Report   (`vai run`)
+    │
+    └──────▶ vai-proto   ids, states, targets, threads, handshake, requests (serde)
+                ▲
+vai-daemon ─────┘         State + schedule() + Paths; not yet used by the binary
 ```
 
+`DESIGN.md` describes where this is going: a per-user daemon that runs jobs under
+a shared CPU budget. Today only `vai run` works; the other subcommands parse their
+arguments and exit 1 with "not implemented yet".
+
 The binary parses the input into `Vec<Command>` and presents the run. `vai-exec` is
-free of the input format, clap, indicatif and console. Check with
-`cargo tree -p vai-exec`. Both share `version.workspace` and release together.
+free of the input format, clap, indicatif and console. `vai-proto` is free of tokio,
+I/O and the CLI crates, so every client can use it. Check with
+`cargo tree -p vai-exec` and `cargo tree -p vai-proto`. All share `version.workspace`
+and release together; `vai-daemon` is `publish = false` until the binary uses it.
 
 ## Conventions
 
@@ -28,7 +38,7 @@ free of the input format, clap, indicatif and console. Check with
   quoting APIs are deprecated for security).
 - The input contract (JSON Lines of argv arrays, blank lines skipped, every line
   checked before anything runs) is shared with axes; change it only together.
-- Do not re-read raw CLI flags in `main.rs`; resolve them in `Cli::input` and `Cli::mode`.
+- Do not re-read raw CLI flags in `main.rs`; resolve them in `RunArgs::input` and `RunArgs::mode`.
 
 ## Commands
 
@@ -43,9 +53,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 # single test / single file
 cargo test -p vai --test cli reads_commands_from_standard_input
 cargo test -p vai-exec --test run
+cargo test -p vai-daemon --test schedule
 
 # run the CLI without installing
-printf '%s\n' '["echo","a"]' '["echo","b"]' | cargo run -p vai -- -j2
+printf '%s\n' '["echo","a"]' '["echo","b"]' | cargo run -p vai -- run -j2
 ```
 
 ## Testing

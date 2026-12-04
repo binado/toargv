@@ -1,0 +1,36 @@
+# vai-proto
+
+The vocabulary shared by the daemon and every client (CLI, `vai mcp`, a later TUI):
+ids, states, targets, thread settings, the handshake and the requests. Depends only
+on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_code)]`.
+
+## API
+
+- **`Argv`** — a non-empty `Vec<String>`; (de)serializes as a JSON array and
+  rejects `[]`.
+- **`JobId`** — `u64` newtype; `FromStr` accepts ASCII digits only (no `+`).
+- **`JobState`** — the nine states of `DESIGN.md`'s diagram, `snake_case` in JSON;
+  `is_final()` and `holds_reservation()`.
+- **`Target`** — `Job(JobId)`, `SweepJob(SweepJob)` or `Sweep(SweepName)`, written
+  `<id>`, `<sweep>.<index>`, `<sweep>`; serialized as that string.
+- **`SweepName`** — ASCII letters, digits, `-`, `_`, not only digits: it is a file
+  name (`sweeps/<name>.json`) and never parses as a job id.
+- **`Threads`** — `Auto` (default), `Count(NonZeroU32)`, `Off`; written `auto|N|off`.
+- **`Handshake`**, **`PROTOCOL_VERSION`** — `check(client_version)` compares only the
+  protocol, never the releases; `VersionMismatch` says to run `vai daemon restart`.
+- **`Request`** — internally tagged on `"type"`: `Submit`, `Status`, `Wait`,
+  `Cancel`, each a struct with private fields, a constructor, `with_*` builders and
+  accessors. `Wait`'s timeout travels as `timeout_ms`.
+- **`ParseError`** — every `FromStr` and `Argv` error.
+
+## Conventions
+
+- Every value that crosses the socket is checked when it is deserialized
+  (`try_from`), not where it is used.
+- New fields are added with care for the protocol: an incompatible change bumps
+  `PROTOCOL_VERSION`.
+
+## Testing
+
+`tests/proto.rs` round-trips each request through `serde_json`, checks that it is one
+line, and covers every parser's errors.

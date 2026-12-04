@@ -1,0 +1,16 @@
+[package]
+name = "vai-daemon"
+description = "The vai daemon: job state, scheduling under a CPU budget, and storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+exclude = ["AGENTS.md", "CLAUDE.md"]
+# Published once the vai binary runs the daemon.
+publish = false
+
+[dependencies]
+thiserror = "2.0"
+vai-proto = { version = "0.3.0", path = "../vai-proto" }
