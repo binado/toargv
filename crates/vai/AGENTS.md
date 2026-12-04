@@ -12,9 +12,8 @@ at most one complete document; merging and overrides are out of scope.
   joined with `,` without repeats; no varying axis means no label).
 - **`execute`** — `-j`: builds the jobs, picks the observer, installs the `ctrlc`
   handler (first signal `terminate`, second `kill` and exit 130), runs, and prints the
-  failure report. Only parallel runs get the handler.
-- **`ui`** — observers and reports: `Echo` (bold line on stderr, sequential only),
-  `Stream` (`[label] ` prefixes under one lock), `Progress` (indicatif), and
+  failure report.
+- **`ui`** — observers and reports: `Stream` (`[label] ` prefixes under one lock), `Progress` (indicatif), and
   `report_failures`/`tail`.
 - **`style`** — colors of messages on stderr and of `--help`. Every style goes through
   `console` with `for_stderr`, so `NO_COLOR` and non-terminals get plain text.
@@ -35,18 +34,17 @@ vai [CONFIG] [--json | --check | -n | -j N [--keep-going] [--progress] [--log-di
 `last = true` is the clap boundary. The first `--` ends vai's options; a later `--` is
 an ordinary template word. Placeholders are not parsed by a clap value parser: value
 parsers run per word, before the file is loaded and before the other words exist.
-`-s` is expansion input, not a mode. An explicit `--log-dir` without `-j` above 1 or
-`--progress` is a usage error; `VAI_LOG_DIR` is ignored there.
+`-s` is expansion input, not a mode. An explicit `--log-dir` without `-j` is a usage error; `VAI_LOG_DIR` is ignored there.
 
 All modes load once and expand once, then use `Cli::mode`:
 
 - default prints one shell-quoted line per command;
 - `--json` prints the argv arrays as one JSON array, and conflicts with every other mode;
 - `--check` expands and discards the result;
-- `-j 1` echoes each command to stderr, then spawns it, in order, in the inherited
-  terminal, and stops at the first nonzero status; with `--keep-going` it runs every
-  command and exits with the first failure's status. `-j N` above 1, or `--progress`,
-  runs up to N at once. There is no `--exec`: `-j` is what runs;
+- `-j N` runs up to N commands at once through the worker pool, and `-j 1` is one
+  worker, so the output has the same form for every N; it stops at the first failure,
+  or with `--keep-going` runs every command. `--progress` only changes the
+  presentation. There is no sequential mode in the CLI and no `--exec`: `-j` is what runs;
 - `-n` prints what `-j` would spawn, and fails when a command has no program.
 
 clap waives `requires` when the required flag conflicts with a present one, so any flag
@@ -63,7 +61,7 @@ with no words: print emits one blank line, `--check` succeeds, and `-j` and `-n`
   the template is empty. Render every line before writing any, so a later unquotable
   argument leaves stdout empty.
 - **`-j` runs the `Command` that `-n` prints** (`render_command`), so the two cannot
-  drift apart. The `-j 1` echo is that same line on stderr in bold. `job::job` renders
+  drift apart. `job::job` renders
   the words with `render_shell` first, so a NUL value fails `-n` and `-j` before
   anything runs.
 - **Parallel mode** streams `[label] line` through the `Stream` observer under one

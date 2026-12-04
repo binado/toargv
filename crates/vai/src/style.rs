@@ -36,11 +36,6 @@ pub fn dim() -> Style {
     Style::new().dim().for_stderr()
 }
 
-/// The style of a command echoed before it runs.
-pub fn echo() -> Style {
-    Style::new().bold().for_stderr()
-}
-
 /// The colors of `--help` and of usage errors. clap applies its own color
 /// choice, which also honors `NO_COLOR`.
 pub fn help() -> Styles {

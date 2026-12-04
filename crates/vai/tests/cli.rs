@@ -446,40 +446,6 @@ fn keep_going_continues_after_a_command_that_cannot_be_spawned() {
 }
 
 #[test]
-fn exec_echoes_each_command_to_stderr_before_running_it() {
-    let (_directory, config) = fixture(TARGETS);
-
-    let output = vai(&[&config, "-j", "1", "--", "echo", "%{file:target/*}"]);
-
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "wasm32\nx86_64\n"
-    );
-    assert_eq!(
-        String::from_utf8(output.stderr).unwrap(),
-        "echo wasm32\necho x86_64\n"
-    );
-}
-
-#[test]
-fn the_echo_matches_dry_run() {
-    let (_directory, config) = fixture("text = [\"a b\", \"$HOME\", \"it's\"]\n");
-    let words = ["--", "echo", "%{file:text/*}"];
-
-    let mut exec = vec![config.as_str(), "-j", "1"];
-    exec.extend(words);
-    let mut dry_run = vec![config.as_str(), "-n"];
-    dry_run.extend(words);
-
-    let exec = vai(&exec);
-    let dry_run = vai(&dry_run);
-    assert!(exec.status.success(), "{exec:?}");
-    assert!(dry_run.status.success(), "{dry_run:?}");
-    assert_eq!(exec.stderr, dry_run.stdout);
-}
-
-#[test]
 fn exec_reports_a_missing_program() {
     let (_directory, config) = fixture("");
 
@@ -989,30 +955,18 @@ fn log_dir_is_ignored_without_jobs() {
 }
 
 #[test]
-fn log_dir_flag_without_a_parallel_run_is_a_usage_error() {
+fn log_dir_flag_without_jobs_is_a_usage_error() {
     let (directory, config) = fixture("");
     let logs = directory.path().join("logs");
     let logs = logs.to_str().unwrap();
 
-    for flags in [&[][..], &["-j", "1"], &["-n"]] {
+    for flags in [&[][..], &["-n"]] {
         let mut arguments = vec![config.as_str(), "--log-dir", logs];
         arguments.extend(flags);
         arguments.extend(["--", "true"]);
         assert_eq!(vai(&arguments).status.code(), Some(2), "{flags:?}");
     }
     assert!(!directory.path().join("logs").exists());
-}
-
-#[test]
-fn log_dir_environment_variable_is_ignored_by_one_job() {
-    let (_directory, config) = fixture("");
-
-    let output = command(&[&config, "-j", "1", "--", "true"])
-        .env("VAI_LOG_DIR", "/nonexistent/vai")
-        .output()
-        .unwrap();
-
-    assert!(output.status.success(), "{output:?}");
 }
 
 #[cfg(unix)]
@@ -1544,11 +1498,25 @@ mod signals {
 }
 
 #[test]
-fn one_job_runs_in_order_without_prefixes() {
+fn one_job_prints_exactly_what_several_jobs_print() {
     let (_directory, config) = fixture(TARGETS);
+    let run = |jobs: &str| {
+        let output = vai(&[&config, "-j", jobs, "--", "echo", "%{file:target/*}"]);
+        assert!(output.status.success(), "{output:?}");
+        output
+    };
 
-    let output = vai(&[&config, "-j", "1", "--", "echo", "%{file:target/*}"]);
+    let one = run("1");
 
-    assert!(output.status.success(), "{output:?}");
-    assert!(!String::from_utf8_lossy(&output.stdout).contains('['));
+    assert_eq!(
+        String::from_utf8(one.stdout.clone()).unwrap(),
+        "[zz] wasm32\n[aa] x86_64\n"
+    );
+    assert!(one.stderr.is_empty(), "{one:?}");
+    let two = run("2");
+    let mut lines: Vec<_> = two.stdout.split(|&b| b == b'\n').collect();
+    lines.sort();
+    let mut expected: Vec<_> = one.stdout.split(|&b| b == b'\n').collect();
+    expected.sort();
+    assert_eq!(lines, expected);
 }

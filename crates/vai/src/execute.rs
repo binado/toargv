@@ -7,7 +7,7 @@ use vai_template::Expansion;
 use crate::error::Error;
 use crate::job;
 use crate::style;
-use crate::ui::{self, Echo, Progress, Stream};
+use crate::ui::{self, Progress, Stream};
 use vai_exec::{Finished, Mode, Observer, Outcome};
 
 /// The shell convention for termination by SIGINT.
@@ -24,11 +24,10 @@ pub enum Exit {
     Interrupted,
 }
 
-/// Runs each expansion as a command.
+/// Runs each expansion as a command, up to the requested number at once.
 ///
-/// Sequentially, each command is echoed to standard error and inherits the
-/// terminal. With `--jobs`, output is streamed with each line prefixed by its
-/// command's label, or with `--progress` replaced by a spinner per command.
+/// Output is streamed with each line prefixed by its command's label, or with
+/// `--progress` replaced by a spinner per command.
 pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, Error> {
     let jobs = expansions
         .iter()
@@ -36,32 +35,30 @@ pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, E
         .collect::<Result<Vec<_>, _>>()?;
     let crate::cli::Run { options, progress } = run;
 
-    let parallel = match &options.mode {
-        Mode::Sequential => None,
-        Mode::Parallel {
-            log_dir, cancel, ..
-        } => {
-            install_signal_handler(cancel);
-            Some(log_dir.is_some())
-        }
+    let Mode::Parallel {
+        log_dir, cancel, ..
+    } = &options.mode
+    else {
+        unreachable!("the CLI always runs commands through the worker pool");
     };
-    if progress && parallel == Some(false) {
+    install_signal_handler(cancel);
+    if progress && log_dir.is_none() {
         style::warning(
             "no log directory set, command output is discarded; use --log-dir to keep it",
         );
     }
 
-    let observer: Box<dyn Observer> = match (&options.mode, progress) {
-        (Mode::Sequential, _) => Box::new(Echo),
-        (Mode::Parallel { .. }, true) => Box::new(Progress::new()),
-        (Mode::Parallel { .. }, false) => Box::new(Stream::new()),
+    let observer: Box<dyn Observer> = if progress {
+        Box::new(Progress::new())
+    } else {
+        Box::new(Stream::new())
     };
     let report = vai_exec::run(jobs, &options, observer.as_ref())?;
     // Release the spinners before anything else is written to stderr.
     drop(observer);
 
     let interrupted = report.outcome == Outcome::Interrupted;
-    if parallel.is_some() && !interrupted {
+    if !interrupted {
         ui::report_failures(&report.finished, progress);
         let failed = report.finished.iter().any(Finished::failed);
         if progress && report.run_dir.is_none() && failed {
@@ -75,22 +72,13 @@ pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, E
     if interrupted {
         return Ok(Exit::Interrupted);
     }
-    let mut failures = report.finished.into_iter().filter(Finished::failed);
-    let Some(first) = failures.next() else {
-        return Ok(Exit::Success);
-    };
-    // Only the first failure is returned. A parallel run listed the others above;
-    // a sequential one shows a later spawn error here.
-    if parallel.is_none() {
-        for later in failures {
-            if let Err(error) = later.result {
-                style::error(error);
-            }
-        }
-    }
-    match first.result {
-        Ok(status) => Ok(Exit::Failed(status)),
-        Err(error) => Err(error.into()),
+    // Only the first failure is returned; the others were listed above.
+    match report.finished.into_iter().find(Finished::failed) {
+        None => Ok(Exit::Success),
+        Some(first) => match first.result {
+            Ok(status) => Ok(Exit::Failed(status)),
+            Err(error) => Err(error.into()),
+        },
     }
 }
 

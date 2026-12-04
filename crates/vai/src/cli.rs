@@ -44,8 +44,7 @@ pub struct Cli {
 
     /// Run the commands, up to N at once.
     ///
-    /// `-j 1` runs them one at a time in your terminal. With more, or with --progress,
-    /// each output line is prefixed with its label.
+    /// Each output line is prefixed with its label; `-j 1` runs them one at a time.
     #[arg(short = 'j', long, value_name = "N")]
     pub jobs: Option<NonZeroUsize>,
 
@@ -55,9 +54,9 @@ pub struct Cli {
     #[arg(long, short = 'p', requires = "jobs", conflicts_with = "check")]
     pub progress: bool,
 
-    /// Also write each command's raw output under this directory (-j above 1 or --progress).
+    /// Also write each command's raw output under this directory (-j only).
     ///
-    /// Passing the flag without them is an error; the environment variable is ignored
+    /// Passing the flag without -j is an error; the environment variable is ignored
     /// there, so it never makes an unrelated invocation fail.
     #[arg(long, value_name = "DIR", env = "VAI_LOG_DIR")]
     pub log_dir: Option<PathBuf>,
@@ -116,20 +115,12 @@ impl Cli {
         let matches = command.clone().get_matches();
         let cli = Self::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
         let explicit_log_dir = matches.value_source("log_dir") == Some(ValueSource::CommandLine);
-        if explicit_log_dir && !cli.runs_in_parallel() {
+        if explicit_log_dir && cli.jobs.is_none() {
             command
-                .error(
-                    ErrorKind::ArgumentConflict,
-                    "--log-dir needs -j above 1 or --progress; `-j 1` runs in your terminal",
-                )
+                .error(ErrorKind::ArgumentConflict, "--log-dir needs -j")
                 .exit();
         }
         cli
-    }
-
-    fn runs_in_parallel(&self) -> bool {
-        self.jobs
-            .is_some_and(|workers| workers.get() > 1 || self.progress)
     }
 
     /// Resolves parsed flags into one mutually exclusive operating mode.
@@ -148,19 +139,15 @@ impl Cli {
     }
 
     fn run_options(&self, workers: NonZeroUsize) -> Run {
-        let mode = if !self.runs_in_parallel() {
-            vai_exec::Mode::Sequential
-        } else {
-            vai_exec::Mode::Parallel {
-                workers,
-                capture: if self.progress {
-                    Capture::Log
-                } else {
-                    Capture::Lines
-                },
-                log_dir: self.log_dir.clone(),
-                cancel: Cancel::new(),
-            }
+        let mode = vai_exec::Mode::Parallel {
+            workers,
+            capture: if self.progress {
+                Capture::Log
+            } else {
+                Capture::Lines
+            },
+            log_dir: self.log_dir.clone(),
+            cancel: Cancel::new(),
         };
         Run {
             options: Options {
