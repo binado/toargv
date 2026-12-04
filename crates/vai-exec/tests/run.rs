@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::num::NonZeroUsize;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
@@ -67,7 +68,6 @@ fn sequential(keep_going: bool) -> Options {
     Options {
         keep_going,
         mode: Mode::Sequential,
-        cancel: Cancel::new(),
     }
 }
 
@@ -78,9 +78,26 @@ fn parallel(workers: usize, capture: Capture, log_dir: Option<&Path>) -> Options
             workers: NonZeroUsize::new(workers).unwrap(),
             capture,
             log_dir: log_dir.map(Path::to_owned),
+            cancel: Cancel::new(),
         },
-        cancel: Cancel::new(),
     }
+}
+
+/// One worker with streamed output, ended through `cancel`.
+fn cancellable(cancel: &Cancel) -> Options {
+    Options {
+        keep_going: false,
+        mode: Mode::Parallel {
+            workers: NonZeroUsize::new(1).unwrap(),
+            capture: Capture::Lines,
+            log_dir: None,
+            cancel: cancel.clone(),
+        },
+    }
+}
+
+fn signal_of(report: &vai_exec::Report) -> Option<i32> {
+    report.finished[0].result.as_ref().unwrap().signal()
 }
 
 #[test]
@@ -306,55 +323,85 @@ fn an_unwritable_log_directory_is_an_error() {
     assert!(matches!(result, Err(Error::Log { .. })));
 }
 
-fn cancel_after_start(
-    options: &Options,
-    cancel: impl Fn(&Cancel) + Sync,
-) -> (vai_exec::Report, Duration) {
+#[test]
+fn terminate_ends_running_commands_and_starts_no_more() {
+    let cancel = Cancel::new();
     let started = Instant::now();
+
     let report = thread::scope(|scope| {
         scope.spawn(|| {
             thread::sleep(Duration::from_millis(300));
-            cancel(&options.cancel);
+            cancel.terminate();
         });
         run(
             vec![sh("sleep 30"), sh("sleep 30")],
-            options,
+            &cancellable(&cancel),
             &Recorder::default(),
         )
         .unwrap()
     });
-    (report, started.elapsed())
-}
-
-#[test]
-fn terminate_ends_running_commands_and_starts_no_more() {
-    let options = parallel(1, Capture::Lines, None);
-
-    let (report, elapsed) = cancel_after_start(&options, Cancel::terminate);
 
     assert_eq!(report.outcome, Outcome::Interrupted);
     assert_eq!(report.finished.len(), 1);
-    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+    assert_eq!(signal_of(&report), Some(libc_signal::TERM));
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[test]
 fn kill_ends_a_command_that_ignores_sigterm() {
-    let options = parallel(1, Capture::Lines, None);
+    let cancel = Cancel::new();
     let started = Instant::now();
 
     let report = thread::scope(|scope| {
         scope.spawn(|| {
             thread::sleep(Duration::from_millis(500));
-            options.cancel.kill();
+            cancel.kill();
         });
         run(
             vec![sh("trap '' TERM; while :; do sleep 1; done")],
-            &options,
+            &cancellable(&cancel),
             &Recorder::default(),
         )
         .unwrap()
     });
 
     assert_eq!(report.outcome, Outcome::Interrupted);
+    assert_eq!(signal_of(&report), Some(libc_signal::KILL));
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn a_cancelled_handle_starts_nothing() {
+    let cancel = Cancel::new();
+    cancel.terminate();
+    let recorder = Recorder::default();
+
+    let report = run(vec![sh("true")], &cancellable(&cancel), &recorder).unwrap();
+
+    assert_eq!(report.outcome, Outcome::Interrupted);
+    assert!(report.finished.is_empty());
+    assert!(recorder.events().is_empty());
+}
+
+#[test]
+fn a_failed_run_does_not_stop_the_next_one_with_the_same_options() {
+    let options = parallel(1, Capture::Lines, None);
+
+    let failed = run(
+        vec![sh("exit 3"), sh("true")],
+        &options,
+        &Recorder::default(),
+    )
+    .unwrap();
+    let next = run(vec![sh("true")], &options, &Recorder::default()).unwrap();
+
+    assert_eq!(failed.outcome, Outcome::Failed);
+    assert_eq!(next.outcome, Outcome::Success);
+    assert_eq!(next.finished.len(), 1);
+}
+
+/// Signal numbers that are the same on every unix.
+mod libc_signal {
+    pub const KILL: i32 = 9;
+    pub const TERM: i32 = 15;
 }

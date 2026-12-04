@@ -8,7 +8,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// A child process could not be started.
+    /// A child process could not be started or waited for.
     #[error("failed to execute `{program}`: {source}")]
     Execute {
         /// Display form of the requested program.

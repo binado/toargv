@@ -6,6 +6,7 @@
 //! never through a shell; [`render_shell`] and [`render_command`] show one as
 //! shell syntax.
 #![warn(missing_docs)]
+#![forbid(unsafe_code)]
 
 mod cancel;
 mod error;
@@ -58,8 +59,9 @@ pub enum Event<'a> {
         /// log directory.
         log: Option<&'a Path>,
     },
-    /// The job wrote a line. It ends with a newline unless the output ended
-    /// first, and is raw bytes. Only [`Capture::Lines`] emits it.
+    /// The job wrote a line, as raw bytes. A line longer than 64 KiB arrives
+    /// in pieces, one event each, and the last piece of the output may lack
+    /// its newline. Only [`Capture::Lines`] emits it.
     Output {
         /// Index of the job.
         id: usize,
@@ -68,7 +70,7 @@ pub enum Event<'a> {
         /// The line.
         line: &'a [u8],
     },
-    /// The job ended, or could not be started.
+    /// The job ended, could not be started, or its log could not be written.
     Finished {
         /// Index of the job.
         id: usize,
@@ -112,13 +114,15 @@ pub enum Capture {
 #[derive(Clone, Debug)]
 pub enum Mode {
     /// One at a time, in order, with the standard streams inherited. There are
-    /// no [`Event::Output`] events and no logs.
+    /// no [`Event::Output`] events and no logs. The commands stay attached to
+    /// the terminal, which delivers its own signals to them.
     Sequential,
     /// Up to `workers` at once, with standard input closed.
     ///
-    /// Every job leads its own process group. With `log_dir`, each job's raw
-    /// output is written to `<log_dir>/<UTC time>/<NNN>.log`, whose first line
-    /// is the rendered command.
+    /// On unix every job leads its own process group. With `log_dir`, each
+    /// job's raw output is written to `<log_dir>/<UTC time>/<n>.log`, `n`
+    /// counting from 1 and zero-padded to the width of the job count; its first
+    /// line is `$ ` and the rendered command.
     Parallel {
         /// How many jobs may run at once.
         workers: NonZeroUsize,
@@ -126,6 +130,8 @@ pub enum Mode {
         capture: Capture,
         /// The directory that holds the per-run log directories.
         log_dir: Option<PathBuf>,
+        /// Lets another thread end the run.
+        cancel: Cancel,
     },
 }
 
@@ -137,8 +143,6 @@ pub struct Options {
     pub keep_going: bool,
     /// How the jobs are scheduled.
     pub mode: Mode,
-    /// Lets another thread end the run.
-    pub cancel: Cancel,
 }
 
 /// How a run ended.
@@ -187,9 +191,11 @@ pub struct Report {
 /// Runs `jobs` as `options` say, telling `observer` what happens.
 ///
 /// Every job is rendered before the first one starts, so a command that
-/// cannot be shown as shell syntax runs nothing. A command that cannot be
-/// started, or whose log cannot be written, is a failed [`Finished`], not an
-/// error here.
+/// cannot be shown as shell syntax runs nothing. A NUL byte is the exception:
+/// [`Command`] hides it from rendering and fails only at spawn, so callers
+/// that may pass one should check the arguments with [`render_shell`] before
+/// building the command. A command that cannot be started, or whose log
+/// cannot be written, is a failed [`Finished`], not an error here.
 ///
 /// # Errors
 ///
@@ -216,6 +222,7 @@ pub fn run(jobs: Vec<Job>, options: &Options, observer: &dyn Observer) -> Result
             workers,
             capture,
             log_dir,
+            cancel,
         } => parallel::run(
             prepared,
             &parallel::Settings {
@@ -223,7 +230,7 @@ pub fn run(jobs: Vec<Job>, options: &Options, observer: &dyn Observer) -> Result
                 capture: *capture,
                 log_dir: log_dir.as_deref(),
                 keep_going: options.keep_going,
-                cancel: &options.cancel,
+                cancel,
             },
             observer,
         ),

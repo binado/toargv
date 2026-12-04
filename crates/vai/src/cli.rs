@@ -141,13 +141,13 @@ impl Cli {
                     Capture::Lines
                 },
                 log_dir: self.log_dir.clone(),
+                cancel: Cancel::new(),
             },
         };
         Exec {
             options: Options {
                 keep_going: self.keep_going,
                 mode,
-                cancel: Cancel::new(),
             },
             progress: self.progress,
         }

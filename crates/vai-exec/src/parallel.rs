@@ -4,6 +4,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Instant;
 
@@ -42,14 +43,17 @@ pub(super) fn run(
         }
     }
 
-    let stop = settings.cancel.stop();
     let registry = settings.cancel.registry();
-    let finished = run_pool(settings.workers, jobs.into_iter(), stop, |job, stop| {
-        let stop_if = |failed: bool| {
-            if failed && !settings.keep_going {
-                stop.request();
-            }
-        };
+    // Belongs to this run alone, so a failure here cannot stop a later run
+    // that reuses the same `Cancel`.
+    let failed = AtomicBool::new(false);
+    let stopped = || failed.load(Ordering::SeqCst) || registry.is_interrupted();
+    let stop_if = |failure: bool| {
+        if failure && !settings.keep_going {
+            failed.store(true, Ordering::SeqCst);
+        }
+    };
+    let finished = run_pool(settings.workers, jobs.into_iter(), stopped, |job| {
         let done = job.run(settings.capture, observer, registry, &|status| {
             stop_if(!status.success());
         });
@@ -57,9 +61,10 @@ pub(super) fn run(
         done
     });
 
-    // Commands that outlive their leader are still being killed.
+    // After `Cancel::terminate`, waits out the grace period for every group,
+    // grandchildren included. Otherwise this returns at once.
     registry.settle();
-    let outcome = if stop.is_interrupted() {
+    let outcome = if registry.is_interrupted() {
         Outcome::Interrupted
     } else if finished.iter().any(Finished::failed) {
         Outcome::Failed
@@ -114,7 +119,8 @@ impl Sink<'_> {
 }
 
 impl Prepared {
-    /// Runs the command. `on_exit` may hear its status before this returns.
+    /// Runs the command. With [`Capture::Lines`], `on_exit` hears its status as
+    /// soon as it exits, possibly before its output is drained.
     fn run(
         mut self,
         capture: Capture,

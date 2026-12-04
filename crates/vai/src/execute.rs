@@ -38,15 +38,17 @@ pub fn execute(expansions: &[Expansion], exec: crate::cli::Exec) -> Result<Exit,
 
     let parallel = match &options.mode {
         Mode::Sequential => None,
-        Mode::Parallel { log_dir, .. } => Some(log_dir.is_some()),
-    };
-    if let Some(logged) = parallel {
-        install_signal_handler(&options.cancel);
-        if progress && !logged {
-            style::warning(
-                "no log directory set, command output is discarded; use --log-dir to keep it",
-            );
+        Mode::Parallel {
+            log_dir, cancel, ..
+        } => {
+            install_signal_handler(cancel);
+            Some(log_dir.is_some())
         }
+    };
+    if progress && parallel == Some(false) {
+        style::warning(
+            "no log directory set, command output is discarded; use --log-dir to keep it",
+        );
     }
 
     let observer: Box<dyn Observer> = match (&options.mode, progress) {
@@ -70,26 +72,25 @@ pub fn execute(expansions: &[Expansion], exec: crate::cli::Exec) -> Result<Exit,
         eprintln!("logs: {}/", dir.display());
     }
 
-    match report.outcome {
-        Outcome::Success => Ok(Exit::Success),
-        Outcome::Interrupted => Ok(Exit::Interrupted),
-        Outcome::Failed => {
-            let mut failures = report.finished.into_iter().filter(Finished::failed);
-            let first = failures.next().expect("a failed run has a failed command");
-            // Only the first failure is returned. A parallel run listed the others above;
-            // a sequential one shows a later spawn error here.
-            if parallel.is_none() {
-                for later in failures {
-                    if let Err(error) = later.result {
-                        style::error(error);
-                    }
-                }
-            }
-            match first.result {
-                Ok(status) => Ok(Exit::Failed(status)),
-                Err(error) => Err(error.into()),
+    if interrupted {
+        return Ok(Exit::Interrupted);
+    }
+    let mut failures = report.finished.into_iter().filter(Finished::failed);
+    let Some(first) = failures.next() else {
+        return Ok(Exit::Success);
+    };
+    // Only the first failure is returned. A parallel run listed the others above;
+    // a sequential one shows a later spawn error here.
+    if parallel.is_none() {
+        for later in failures {
+            if let Err(error) = later.result {
+                style::error(error);
             }
         }
+    }
+    match first.result {
+        Ok(status) => Ok(Exit::Failed(status)),
+        Err(error) => Err(error.into()),
     }
 }
 

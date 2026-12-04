@@ -26,8 +26,8 @@ let options = Options {
         workers: NonZeroUsize::new(2).unwrap(),
         capture: Capture::Lines,
         log_dir: None,
+        cancel: Cancel::new(),
     },
-    cancel: Cancel::new(),
 };
 
 let report = run(jobs.into(), &options, &|event: Event| {
@@ -50,7 +50,7 @@ assert!(report.finished.iter().all(|done| !done.failed()));
 
 ## Caveats
 
-Process groups and cancellation are unix only. The crate does not install signal handlers: call `Cancel` from yours.
+Process groups and signalling running commands are unix only; elsewhere `Cancel` only stops new commands from starting. The crate does not install signal handlers: call `Cancel` from yours.
 
 ## License
 
