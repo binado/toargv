@@ -58,6 +58,7 @@ fn run(cli: Cli) -> Result<Outcome, vai::Error> {
                 &commands,
                 jobs,
                 options.keep_going,
+                options.progress,
                 options.log_dir.as_deref(),
             ),
             None => exec::run_sequential(&commands, &options),

@@ -35,7 +35,7 @@ $ vai params.toml --exec -s loop -- cargo build --target '%{target/*}' --profile
 ```
 
 ```text
-vai <CONFIG> [--format toml|json] [--json | --check | --exec [-n] [--keep-going] [-j N [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
+vai <CONFIG> [--format toml|json] [--json | --check | --exec [-n] [--keep-going] [-j N [--progress] [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 Run `vai --help` for the options.
@@ -94,6 +94,7 @@ echo 'Hello,' Brazil
 - Programs are spawned directly, without a shell, in template order. Printed output is shell-quoted, one line per command. `-n` prints the commands `--exec` would run.
 - `--exec` prints each command to standard error, in the same form as `-n`, before running it. It stops at the first nonzero status and exits with it. `--keep-going` runs every command, including after one that cannot be spawned, and then exits with the status of the first one that failed (1 for a spawn failure).
 - `--jobs N` (`-j N`) runs up to N commands at once and streams their output live. Each line is prefixed with the command's label, such as `[World]`: the keys or indices that the varying placeholders matched (several are joined with `,`, repeats dropped, so a `loop` over equal keys gives `[gnu]`). With no varying placeholder there is a single command and no prefix. Stdout lines go to stdout and stderr lines to stderr, and lines of different commands never split each other. Standard input is closed. Nothing is written to disk unless you pass `--log-dir DIR` or set `$VAI_LOG_DIR`: then each command's raw, unprefixed output also goes to its own file under `<DIR>/<UTC time>/`, numbered in command order and starting with the command line, and vai prints `logs: <DIR>/<UTC time>/`. Without `--jobs`, `--log-dir` and `$VAI_LOG_DIR` are ignored. After a failure no new command starts and running ones finish; vai then prints one `✗ <command> (<status>)` line per failed command to stderr. "First failure" means the first to finish, and with `--keep-going` vai exits with its status. Ctrl-C stops new commands, waits for running ones, and exits with status 130; a second Ctrl-C exits at once.
+- `--progress` (with `--jobs`) replaces the streamed output with a spinner per running command, which becomes ✓ or ✗ with its elapsed time; without a terminal one plain line is printed per finished command. Output is not shown: it goes to the logs when `--log-dir` or `$VAI_LOG_DIR` is set, and vai then repeats the last lines of each failed log. Without a log directory the output is discarded, vai warns about it on stderr before starting, and after a failure it suggests rerunning with `--log-dir`.
 - `-n` prints the same lines with or without `--jobs`.
 - `-` reads standard input. `--format` is required for standard input and for paths without a `.toml` or `.json` extension.
 

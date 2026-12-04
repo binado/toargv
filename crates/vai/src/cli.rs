@@ -35,7 +35,7 @@ pub struct Cli {
     pub exec: bool,
 
     /// Print the expanded commands as a JSON array of argument arrays.
-    #[arg(long, conflicts_with_all = ["check", "exec", "dry_run", "keep_going", "jobs"])]
+    #[arg(long, conflicts_with_all = ["check", "exec", "dry_run", "keep_going", "jobs", "progress"])]
     pub json: bool,
 
     /// Print the --exec commands instead of running them.
@@ -55,6 +55,12 @@ pub struct Cli {
         conflicts_with = "check"
     )]
     pub jobs: Option<NonZeroUsize>,
+
+    /// Show a spinner per command instead of streaming output (--jobs only).
+    ///
+    /// Output is not shown: it goes to the logs given by --log-dir, else it is discarded.
+    #[arg(long, requires = "jobs", conflicts_with = "check")]
+    pub progress: bool,
 
     /// Also write each command's raw output under this directory (--jobs only).
     ///
@@ -108,6 +114,8 @@ pub struct ExecOptions {
     pub keep_going: bool,
     /// Run this many commands at once, with prefixed output.
     pub jobs: Option<NonZeroUsize>,
+    /// Show spinners instead of streaming the output.
+    pub progress: bool,
     /// Directory that holds the per-run log directories; no logs without it.
     pub log_dir: Option<PathBuf>,
 }
@@ -123,6 +131,7 @@ impl Cli {
             Mode::Exec(ExecOptions {
                 keep_going: self.keep_going,
                 jobs: self.jobs,
+                progress: self.progress,
                 log_dir: self.log_dir.clone(),
             })
         } else if self.json {

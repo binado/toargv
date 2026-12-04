@@ -153,7 +153,7 @@ the crate exhaustive. Public error types are `#[non_exhaustive]`.
 One flat command, no subcommands (`cli.rs`):
 
 ```text
-vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going] [-j N [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
+vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going] [-j N [--progress] [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 `last = true` is the clap boundary. The first `--` ends vai's options. A later `--`
@@ -192,7 +192,11 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
   There is no default log directory. At the end one `✗ <line> (<status>)` per failed
   command goes to stderr. A `ctrlc` handler, only installed in this mode, stops new
   commands and yields `Outcome::Interrupted` (exit 130). Execution still never goes
-  through a shell.
+  through a shell. `--progress` is the other, exclusive presentation: an indicatif
+  `MultiProgress` on stderr (plain `✓`/`✗` lines when hidden) and no streaming, so
+  the bars never share the screen with output. Output goes to the log files, or to
+  null with a start-up warning when no log directory is set; failed logs get their
+  tail repeated, and a hint follows when output was discarded.
 - **Printing is deliberately shell syntax.** `render_shell` quotes each argument with
   `shlex::try_quote`. Use only the `try_*` API; deprecated plain quoting APIs have
   security issues. Per-argument quoting lets `Error::Unquotable` identify values

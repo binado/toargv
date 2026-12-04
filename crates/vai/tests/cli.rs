@@ -976,6 +976,130 @@ fn jobs_logs_hold_raw_unprefixed_lines() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn progress_sends_output_to_the_logs_and_repeats_the_tail_of_failures() {
+    let (directory, config) = fixture("[code]\nzero = \"0\"\nsix = \"6\"\n");
+
+    let output = vai_logged(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "-j",
+            "1",
+            "--progress",
+            "--keep-going",
+            "--",
+            "sh",
+            "-c",
+            "echo tail-$0; exit $0",
+            "%{code/*}",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!stderr.contains('\x1b'), "{stderr:?}");
+    let lines: Vec<_> = stderr.lines().collect();
+    assert!(
+        lines[0].starts_with("✓ sh -c 'echo tail-$0; exit $0' 0 "),
+        "{stderr}"
+    );
+    assert!(
+        lines[1].starts_with("✗ sh -c 'echo tail-$0; exit $0' 6  exit status: 6"),
+        "{stderr}"
+    );
+    assert!(lines.contains(&"tail-6"), "{stderr}");
+    assert!(!lines.contains(&"tail-0"), "{stderr}");
+    let [run] = &run_dirs(directory.path())[..] else {
+        panic!("expected one run directory");
+    };
+    assert_eq!(
+        fs::read_to_string(run.join("1.log")).unwrap(),
+        "$ sh -c 'echo tail-$0; exit $0' 0\ntail-0\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn progress_shows_only_the_last_lines_of_a_large_failed_log() {
+    let (directory, config) = fixture("code = \"1\"\n");
+
+    let output = vai_logged(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "-j",
+            "1",
+            "--progress",
+            "--",
+            "sh",
+            "-c",
+            "i=0; while [ $i -lt 40000 ]; do echo line-$i; i=$((i+1)); done; exit $0",
+            "%{code}",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let lines: Vec<_> = stderr.lines().collect();
+    assert!(lines.contains(&"line-39999"), "{stderr}");
+    assert!(lines.contains(&"line-39990"), "{stderr}");
+    assert!(!lines.contains(&"line-39989"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn progress_without_a_log_dir_warns_and_discards_output() {
+    let (directory, config) = fixture("code = \"3\"\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "-j",
+            "1",
+            "--progress",
+            "--",
+            "sh",
+            "-c",
+            "echo secret; echo oops >&2; exit $0",
+            "%{code}",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let lines: Vec<_> = stderr.lines().collect();
+    assert_eq!(
+        lines[0],
+        "warning: no log directory set, command output is discarded; use --log-dir to keep it"
+    );
+    assert!(
+        !lines.contains(&"secret") && !lines.contains(&"oops"),
+        "{stderr}"
+    );
+    assert!(
+        lines.last().unwrap().contains("rerun with --log-dir"),
+        "{stderr}"
+    );
+    assert!(!directory.path().join("logs").exists());
+}
+
+#[test]
+fn progress_requires_jobs() {
+    let (_directory, config) = fixture("");
+
+    let output = vai(&[&config, "--exec", "--progress", "--", "true"]);
+
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
 #[test]
 fn dry_run_ignores_jobs() {
     let (_directory, config) = fixture(TARGETS);
