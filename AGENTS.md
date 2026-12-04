@@ -22,7 +22,7 @@ cargo test -p vai --test cli prints_one_line_per_command
 cargo test -p vai --test expand
 
 # run the CLI without installing
-cargo run -p vai -- params.toml -- echo '%{name}'
+cargo run -p vai -- params.toml -- echo '%{file:name}'
 ```
 
 ## Architecture
@@ -32,14 +32,16 @@ One crate, `crates/vai`, with a library and the CLI binary. The library modules 
 - **`pattern`** — `Pattern::parse`: splits on `/`, validates each segment and the
   whole pattern with `globset`, and records which segments capture. It stays free of
   `Value`, the filesystem, and clap, and keeps `globset` types out of its public API.
-- **`template`** — finding `%{...}` in words and interning equal patterns into
-  slots. It stays free of `Value`, the filesystem, and clap.
+- **`template`** — finding `%{...}` in words, resolving each body to a `file:`
+  pattern or an inline list, and interning equal ones into slots. It stays free of
+  `Value`, the filesystem, and clap.
+- **`list`** (private) — `expand_braces` for inline list bodies.
 - **`lookup`** — every slot's `Pattern` against one `Value` in a single pre-order
   walk, returning matches with their captures. `Matcher` holds the patterns with one
   `GlobSet` built from them, so each path is tested once. It does not decide how
   axes combine.
 - **`expand`** — slots, `Strategy`, and `Vec<Cmd>`. It stays free of clap and processes.
-- **`load`** — TOML or JSON into one ordered `serde_json::Value`.
+- **`load`** — the optional TOML or JSON file into one ordered `serde_json::Value`.
 - **`command`** — `Cmd` and the conversion to `Command`.
 
 The binary declares `cli`, `exec`, `pool`, `children` and `style` as private modules;
@@ -65,7 +67,7 @@ they are not part of the library API and use only its public items:
 - **`main`** — load once, parse once, expand once, then print or spawn. It does not
   contain parsing rules.
 
-vai reads one complete document. The file is data: the template selects values from
+vai reads at most one complete document. The file is data: the template selects values from
 it and nothing is executed or interpreted. Merging and overrides are out of scope. It works with any generator through
 standard input and process substitution; do not add behavior specific to one tool.
 
@@ -74,7 +76,7 @@ standard input and process substitution; do not add behavior specific to one too
 ```text
 text ──▶ Value                          load_config
 words ─▶ Template                       Template::parse
-Value + Template + Strategy ─▶ Vec<Cmd> expand
+Option<Value> + Template + Strategy ─▶ Vec<Cmd> expand
 Cmd ──▶ Command                         TryFrom
 ```
 
@@ -111,14 +113,24 @@ look at the document. Parse errors carry the argument index and byte offset; an
 unclosed placeholder reports the opener, and a bad pattern reports the offset inside
 the body shifted to the word.
 
-A body is a pattern optionally followed by a modifier. `Template::parse` splits at
+A body is a list or a `file:` pattern, optionally followed by a modifier. After the
+modifier is split off, a `:` outside escapes, `[...]` and `{...}` ends a selector:
+`file` makes the rest a pattern, and any other prefix is `UnknownSelector` (`\:` is a
+literal `:`). Without a selector the body is an inline list, read like the inside of
+a shell brace group (`list::expand_braces`): `,` separates values, groups nest and
+multiply, `\` escapes. A list needs two or more values (`ListSingleValue`) and no
+`*?[` (`ListWildcard`), since both usually mean a forgotten `file:`; `ListTooLarge`
+and `KeyOnList` complete its errors.
+
+The modifier comes first: `Template::parse` splits at
 the first `|` outside escapes, `[...]` and `{...}` (`find_top_level`) before
 `Pattern::parse`; no modifier selects the match's value, and `|key` renders the one
 key or index captured by its pattern. Any other modifier is `UnknownModifier`. A
 `|key` pattern must have exactly one non-literal segment and no `**`, checked at parse
 time (`KeyPatternWithoutWildcard`, `KeyPatternWithManyWildcards`,
-`KeyPatternWithGlobStar`). `\|` is a literal `|`. Equal patterns share one slot
-whatever their selectors.
+`KeyPatternWithGlobStar`). `\|` is a literal `|`. Equal placeholders share one slot
+whatever their selectors: the same pattern, or the same ordered list. A slot keeps
+its first spelling, `file:` included, for messages.
 
 A pattern is a globset glob built with `literal_separator(true)` and
 `backslash_escape(true)`; `.` is an ordinary character. `Pattern::parse` splits the
@@ -128,7 +140,9 @@ Empty segments, a second `**`, and a trailing `**` are rejected. A segment is a
 literal when it has no unescaped `*?[{`, `**` when it is exactly `**`, and a wildcard
 otherwise. `tests/globset.rs` pins the globset behaviour these rules rely on.
 
-`expand` first builds the `Matcher`. Building the `GlobSet` fails only when the
+`expand` turns list slots into matches without captures, then builds the `Matcher`
+from the `file:` patterns; with patterns and no file it is `ExpandError::MissingFile`.
+Building the `GlobSet` fails only when the
 combined regex exceeds globset's size limit (patterns hundreds of kilobytes long);
 that is `ExpandError::PatternsTooLarge`, whose message gives the pattern count, not
 the patterns. Lookup visits every node below the root in file order. A node's path is its keys and
@@ -151,8 +165,9 @@ when their keys coincide.
 Zero or one varying axis needs no strategy: one axis produces one command per
 match, and loop and matrix agree. Passing a strategy in that case does not change
 the result. Two or more varying axes require `Strategy`. `Loop` pairs axes whose
-capture lists are equal, with row order from the first axis; any difference is one
-`LoopMismatch`. `Matrix` crosses the value lists in template order, last axis
+capture lists are equal, with row order from the first `file:` axis; list axes have
+no captures and pair by position, so a length difference is a `LoopMismatch`, as is
+any other difference. With only list axes the first sets the order. `Matrix` crosses the value lists in template order, last axis
 varying fastest, and ignores captures. The product of the axis lengths is checked, and reserving the rows can
 fail; both are `MatrixTooLarge`.
 
@@ -170,7 +185,7 @@ the crate exhaustive. Public error types are `#[non_exhaustive]`.
 One flat command, no subcommands (`cli.rs`):
 
 ```text
-vai <CONFIG> [--check | --exec [-n] [--keep-going] [-j N [--progress] [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
+vai [CONFIG] [--json | --check | --exec [-n] [--keep-going] [-j N [--progress] [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 `last = true` is the clap boundary. The first `--` ends vai's options. A later `--`
@@ -202,7 +217,7 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
   piped; two reader threads per child write `[label] line` under one shared lock,
   stdout lines to stdout and stderr lines to stderr, so lines never split each
   other and the readers end at EOF. The label is `Cmd::label()`: the captures of
-  the row's varying axes (each joined with `/`), axes joined with `,` without
+  the row's varying axes (each joined with `/`) or a list axis's value, axes joined with `,` without
   repeats; no varying axis means no label and no prefix. Logs are opt-in: only with
   `--log-dir` or `VAI_LOG_DIR` (both clap) does `main` pass a directory, and each
   command's raw, unprefixed lines are also teed to `<dir>/<UTC stamp>/<NNN>.log`.

@@ -99,6 +99,28 @@ pub enum TemplateErrorKind {
     /// The placeholder body is not a valid pattern.
     #[error("{0}")]
     Pattern(PatternErrorKind),
+    /// The text before an unescaped `:` is not `file`, the only selector.
+    #[error(
+        "`{0}:` is not a selector: use `file:` to select from the file, or write a literal `:` as `\\:`"
+    )]
+    UnknownSelector(String),
+    /// An inline list contains a glob wildcard, which has nothing to match.
+    #[error(
+        "an inline list cannot use `*`, `?` or `[`; to select from the file, start the placeholder with `file:`"
+    )]
+    ListWildcard,
+    /// An inline list has fewer than two values, so it is more likely a
+    /// pattern missing `file:` than a list.
+    #[error(
+        "an inline list needs two or more values, as in `%{{a,b}}`; to select from the file, start the placeholder with `file:`"
+    )]
+    ListSingleValue,
+    /// An inline list expands to more values than fit in memory.
+    #[error("inline list is too large to expand")]
+    ListTooLarge,
+    /// `|key` on an inline list, whose values have no keys.
+    #[error("`|key` needs a `file:` pattern; inline list values have no keys")]
+    KeyOnList,
     /// The text after an unescaped `|` is not `key`.
     #[error("unknown modifier `|{0}`: the only modifier is `|key`; write a literal `|` as `\\|`")]
     UnknownModifier(String),
@@ -291,6 +313,13 @@ pub enum ExpandError {
     PatternsTooLarge {
         /// Patterns, in template order.
         patterns: Vec<String>,
+    },
+
+    /// A placeholder selects from the file, and none was given.
+    #[error("`%{{{pattern}}}` selects from the file, but no file was given: pass CONFIG")]
+    MissingFile {
+        /// The first such placeholder, as written.
+        pattern: String,
     },
 
     /// The command count of a `matrix` does not fit in memory.

@@ -1,6 +1,6 @@
-//! Turn a TOML or JSON value into commands.
+//! Turn a TOML or JSON value, and inline lists, into commands.
 //!
-//! [`load_config`] reads one document. [`Template::parse`] reads the command
+//! [`load_config`] reads the optional document. [`Template::parse`] reads the command
 //! shape from words that follow `--`. [`expand()`] resolves placeholders and
 //! returns one [`Cmd`] per command. A `Cmd` becomes the process to run, or the
 //! line to print with [`render_shell`] and [`render_command`].
@@ -12,6 +12,7 @@ pub mod command;
 pub mod error;
 /// Placeholder combination.
 pub mod expand;
+mod list;
 /// Configuration loading.
 pub mod load;
 mod lookup;

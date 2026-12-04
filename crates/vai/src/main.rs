@@ -32,9 +32,9 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<Outcome, vai::Error> {
-    let value = load_config(&cli.config)?;
+    let value = cli.config.as_deref().map(load_config).transpose()?;
     let template = Template::parse(&cli.template)?;
-    let commands = expand(&value, &template, cli.strategy.map(Into::into))?;
+    let commands = expand(value.as_ref(), &template, cli.strategy.map(Into::into))?;
 
     match cli.mode() {
         Mode::Check => Ok(Outcome::Success),

@@ -9,14 +9,14 @@ use clap::{Parser, ValueEnum};
     name = "vai",
     version,
     styles = crate::style::help(),
-    about = "Turn a TOML or JSON file into commands",
-    override_usage = "vai <CONFIG> [--json | --check | --exec [-n] [--keep-going] [-j <N> [--log-dir <DIR>]]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
+    about = "Turn a TOML or JSON file, and inline lists, into commands",
+    override_usage = "vai [CONFIG] [--json | --check | --exec [-n] [--keep-going] [-j <N> [--log-dir <DIR>]]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
 )]
 pub struct Cli {
-    /// TOML or JSON parameter file, or `-` for standard input.
+    /// TOML or JSON parameter file for `%{file:...}`, or `-` for standard input.
     ///
     /// A .toml or .json extension names the format; otherwise it is read from the content.
-    pub config: PathBuf,
+    pub config: Option<PathBuf>,
 
     /// How to combine two or more varying patterns.
     #[arg(short = 's', long, value_enum, value_name = "STRATEGY")]
