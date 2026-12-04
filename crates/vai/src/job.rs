@@ -27,26 +27,11 @@ pub fn job(expansion: &Expansion) -> Result<Job, CliError> {
     command.args(args);
     Ok(Job {
         command,
-        label: label(expansion),
+        label: None,
     })
 }
 
 /// Builds the process of a job, for printing it.
 pub fn command(expansion: &Expansion) -> Result<Command, CliError> {
     job(expansion).map(|job| job.command)
-}
-
-/// What tells this command apart from the others: each varying placeholder's
-/// captures joined with `/`, or a list's value, and the placeholders joined
-/// with `,` without repeats. `None` when nothing varies.
-pub fn label(expansion: &Expansion) -> Option<String> {
-    let mut parts: Vec<String> = Vec::new();
-    for axis in expansion.varying() {
-        let part = axis.join("/");
-        if !parts.contains(&part) {
-            parts.push(part);
-        }
-    }
-    let label = parts.join(",");
-    (!label.is_empty()).then_some(label)
 }

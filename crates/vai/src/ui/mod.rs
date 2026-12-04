@@ -1,4 +1,4 @@
-//! How `--exec` looks: echoed commands, prefixed output, spinners and the
+//! How `-j` looks: streamed output, spinners and the
 //! failure report. Everything here listens to the runner's events or reads its
 //! report; none of it decides what runs.
 

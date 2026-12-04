@@ -26,8 +26,8 @@ pub enum Exit {
 
 /// Runs each expansion as a command, up to the requested number at once.
 ///
-/// Output is streamed with each line prefixed by its command's label, or with
-/// `--progress` replaced by a spinner per command.
+/// Output is streamed line by line, or with `--progress` replaced by a spinner per
+/// command.
 pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, Error> {
     let jobs = expansions
         .iter()

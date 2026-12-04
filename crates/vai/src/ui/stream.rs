@@ -1,17 +1,15 @@
-use std::collections::HashMap;
 use std::io::{self, Write};
 use std::sync::Mutex;
 
 use vai_exec::{Event, Observer, Stream as Source};
 
-/// Writes each output line to the matching stream of this process, prefixed
-/// with its command's label when it has one.
+/// Writes each output line, unchanged, to the matching stream of this process.
 ///
 /// The lock covers the writes, so lines of different commands never split each
 /// other.
 #[derive(Default)]
 pub struct Stream {
-    prefixes: Mutex<HashMap<usize, String>>,
+    write: Mutex<()>,
 }
 
 impl Stream {
@@ -22,39 +20,21 @@ impl Stream {
 
 impl Observer for Stream {
     fn event(&self, event: Event<'_>) {
-        match event {
-            Event::Started {
-                id,
-                label: Some(label),
-                ..
-            } => {
-                lock(&self.prefixes).insert(id, format!("[{label}] "));
-            }
-            Event::Output { id, stream, line } => {
-                let prefixes = lock(&self.prefixes);
-                let prefix = prefixes.get(&id).map(String::as_str);
-                // Write errors are ignored: the reader must keep draining the pipe.
-                let _ = match stream {
-                    Source::Stdout => emit(io::stdout().lock(), prefix, line),
-                    Source::Stderr => emit(io::stderr().lock(), prefix, line),
-                };
-            }
-            _ => {}
+        if let Event::Output { stream, line, .. } = event {
+            let _guard = self.write.lock().unwrap_or_else(|e| e.into_inner());
+            // Write errors are ignored: the reader must keep draining the pipe.
+            let _ = match stream {
+                Source::Stdout => emit(io::stdout().lock(), line),
+                Source::Stderr => emit(io::stderr().lock(), line),
+            };
         }
     }
 }
 
-fn emit(mut out: impl Write, prefix: Option<&str>, line: &[u8]) -> io::Result<()> {
-    if let Some(prefix) = prefix {
-        out.write_all(prefix.as_bytes())?;
-    }
+fn emit(mut out: impl Write, line: &[u8]) -> io::Result<()> {
     out.write_all(line)?;
     if !line.ends_with(b"\n") {
         out.write_all(b"\n")?;
     }
     out.flush()
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }

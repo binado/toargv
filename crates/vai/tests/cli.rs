@@ -690,7 +690,7 @@ fn jobs_runs_every_command_and_writes_one_log_each() {
     assert!(output.status.success(), "{output:?}");
     let mut out = lines(&output.stdout);
     out.sort_unstable();
-    assert_eq!(out, ["[aa] out x86_64", "[zz] out wasm32"]);
+    assert_eq!(out, ["out wasm32", "out x86_64"]);
     let [run] = &run_dirs(directory.path())[..] else {
         panic!("expected one run directory");
     };
@@ -764,7 +764,7 @@ fn jobs_log_dir_environment_variable_sets_the_location() {
 
 #[cfg(unix)]
 #[test]
-fn jobs_without_a_log_dir_streams_prefixed_output_and_writes_nothing() {
+fn jobs_without_a_log_dir_streams_output_and_writes_nothing() {
     let (directory, config) = fixture("[name]\na = \"a\"\nb = \"b\"\n");
     let home = directory.path().join("home");
     fs::create_dir(&home).unwrap();
@@ -781,7 +781,7 @@ fn jobs_without_a_log_dir_streams_prefixed_output_and_writes_nothing() {
     assert!(output.status.success(), "{output:?}");
     let mut printed = lines(&output.stdout);
     printed.sort();
-    assert_eq!(printed, ["[a] hi a", "[b] hi b"]);
+    assert_eq!(printed, ["hi a", "hi b"]);
     assert!(!lines(&output.stderr).iter().any(|l| l.starts_with("logs:")));
     assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
     assert!(!directory.path().join("logs").exists());
@@ -808,107 +808,11 @@ fn jobs_keep_each_stream_on_its_own_stream() {
 
     let mut out = lines(&output.stdout);
     out.sort_unstable();
-    assert_eq!(out, ["[a] out-a", "[b] out-b"]);
+    assert_eq!(out, ["out-a", "out-b"]);
     let err = lines(&output.stderr);
-    assert!(err.contains(&"[a] err-a".to_owned()), "{err:?}");
-    assert!(err.contains(&"[b] err-b".to_owned()), "{err:?}");
+    assert!(err.contains(&"err-a".to_owned()), "{err:?}");
+    assert!(err.contains(&"err-b".to_owned()), "{err:?}");
     assert!(!err.iter().any(|l| l.contains("out-")), "{err:?}");
-}
-
-#[cfg(unix)]
-#[test]
-fn jobs_label_a_matrix_with_its_axes_joined_by_commas() {
-    let (directory, config) = fixture("[a]\nx = \"1\"\ny = \"2\"\n\n[b]\np = \"3\"\nq = \"4\"\n");
-
-    let output = vai_in(
-        directory.path(),
-        &[
-            &config,
-            "-j",
-            "2",
-            "-s",
-            "matrix",
-            "--",
-            "echo",
-            "%{file:a/*}",
-            "%{file:b/*}",
-        ],
-    );
-
-    assert!(output.status.success(), "{output:?}");
-    let mut printed = lines(&output.stdout);
-    printed.sort();
-    assert_eq!(
-        printed,
-        ["[x,p] 1 3", "[x,q] 1 4", "[y,p] 2 3", "[y,q] 2 4"]
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn jobs_label_an_inline_list_by_its_value() {
-    let (directory, config) = fixture("[t]\nlinux = \"l\"\nmac = \"m\"\n");
-
-    let output = vai_in(
-        directory.path(),
-        &[
-            &config,
-            "-j",
-            "2",
-            "-s",
-            "loop",
-            "--",
-            "echo",
-            "%{fast,slow}",
-            "%{file:t/*}",
-        ],
-    );
-
-    assert!(output.status.success(), "{output:?}");
-    let mut printed = lines(&output.stdout);
-    printed.sort();
-    assert_eq!(printed, ["[fast,linux] fast l", "[slow,mac] slow m"]);
-}
-
-#[cfg(unix)]
-#[test]
-fn jobs_label_a_loop_over_equal_captures_once() {
-    let (directory, config) =
-        fixture("[a]\ngnu = \"x\"\nmsvc = \"y\"\n\n[b]\ngnu = \"p\"\nmsvc = \"q\"\n");
-
-    let output = vai_in(
-        directory.path(),
-        &[
-            &config,
-            "-j",
-            "2",
-            "-s",
-            "loop",
-            "--",
-            "echo",
-            "%{file:a/*}",
-            "%{file:b/*}",
-        ],
-    );
-
-    assert!(output.status.success(), "{output:?}");
-    let mut printed = lines(&output.stdout);
-    printed.sort();
-    assert_eq!(printed, ["[gnu] x p", "[msvc] y q"]);
-}
-
-#[cfg(unix)]
-#[test]
-fn jobs_print_no_prefix_for_a_single_command() {
-    let (directory, config) = fixture("name = \"only\"\n");
-
-    let output = vai_in(
-        directory.path(),
-        &[&config, "-j", "2", "--", "echo", "%{file:name}"],
-    );
-
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(lines(&output.stdout), ["only"]);
 }
 
 #[cfg(unix)]
@@ -934,11 +838,9 @@ fn jobs_never_split_a_line_across_commands() {
     let out = lines(&output.stdout);
     assert_eq!(out.len(), 800);
     for line in out {
-        let (label, body) = line.split_once("] ").unwrap();
-        let digit = &label[1..];
-        assert_eq!(body.len(), 500, "{line}");
-        assert!(body.ends_with(digit), "{line}");
-        assert!(body[..499].bytes().all(|b| b == b'0'), "{line}");
+        assert_eq!(line.len(), 500, "{line}");
+        assert!(line[..499].bytes().all(|b| b == b'0'), "{line}");
+        assert!(matches!(line.as_bytes()[499], b'1'..=b'4'), "{line}");
     }
 }
 
@@ -1064,7 +966,7 @@ fn jobs_summarise_failed_commands_on_stderr() {
     assert_eq!(output.status.code(), Some(6), "{output:?}");
     let mut printed = lines(&output.stdout);
     printed.sort();
-    assert_eq!(printed, ["[six] tail-6", "[zero] tail-0"]);
+    assert_eq!(printed, ["tail-0", "tail-6"]);
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(!stderr.contains('\x1b'), "{stderr:?}");
     assert_eq!(
@@ -1096,35 +998,23 @@ fn jobs_logs_hold_raw_unprefixed_lines() {
 #[cfg(unix)]
 #[test]
 fn jobs_split_a_long_line_on_screen_and_keep_it_whole_in_the_log() {
-    let (directory, config) = fixture("[name]\na = \"a\"\nb = \"b\"\n");
+    let (directory, config) = fixture("name = \"a\"\n");
     let script = "head -c 200000 /dev/zero | tr '\\0' $0";
 
     let output = vai_logged(
         directory.path(),
-        &[
-            &config,
-            "-j",
-            "2",
-            "--",
-            "sh",
-            "-c",
-            script,
-            "%{file:name/*}",
-        ],
+        &[&config, "-j", "2", "--", "sh", "-c", script, "%{file:name}"],
     );
 
     assert!(output.status.success(), "{output:?}");
     let out = lines(&output.stdout);
     assert_eq!(
         out.len(),
-        8,
+        4,
         "{:?}",
         out.iter().map(String::len).collect::<Vec<_>>()
     );
-    let joined: String = out
-        .iter()
-        .filter_map(|line| line.strip_prefix("[a] "))
-        .collect();
+    let joined: String = out.concat();
     assert_eq!(joined, "a".repeat(200_000));
     let [run] = &run_dirs(directory.path())[..] else {
         panic!("expected one run directory");
@@ -1510,7 +1400,7 @@ fn one_job_prints_exactly_what_several_jobs_print() {
 
     assert_eq!(
         String::from_utf8(one.stdout.clone()).unwrap(),
-        "[zz] wasm32\n[aa] x86_64\n"
+        "wasm32\nx86_64\n"
     );
     assert!(one.stderr.is_empty(), "{one:?}");
     let two = run("2");

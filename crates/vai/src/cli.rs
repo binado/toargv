@@ -44,7 +44,7 @@ pub struct Cli {
 
     /// Run the commands, up to N at once.
     ///
-    /// Each output line is prefixed with its label; `-j 1` runs them one at a time.
+    /// `-j 1` runs them one at a time; the output has the same form for every N.
     #[arg(short = 'j', long, value_name = "N")]
     pub jobs: Option<NonZeroUsize>,
 

@@ -8,12 +8,11 @@ at most one complete document; merging and overrides are out of scope.
 - **`cli`** — clap and `Mode`; `Cli::mode` maps flags to `vai_exec::Options`. It does
   not walk paths. Its strategy enum maps onto `vai_template::Strategy`.
 - **`job`** — `Expansion` → `Job` (the first word is the program; none is
-  `MissingCommand`) and the label function (`varying` entries joined with `/`, axes
-  joined with `,` without repeats; no varying axis means no label).
+  `MissingCommand`); it sets no label.
 - **`execute`** — `-j`: builds the jobs, picks the observer, installs the `ctrlc`
   handler (first signal `terminate`, second `kill` and exit 130), runs, and prints the
   failure report.
-- **`ui`** — observers and reports: `Stream` (`[label] ` prefixes under one lock), `Progress` (indicatif), and
+- **`ui`** — observers and reports: `Stream` (raw lines under one lock), `Progress` (indicatif), and
   `report_failures`/`tail`.
 - **`style`** — colors of messages on stderr and of `--help`. Every style goes through
   `console` with `for_stderr`, so `NO_COLOR` and non-terminals get plain text.
@@ -64,9 +63,9 @@ with no words: print emits one blank line, `--check` succeeds, and `-j` and `-n`
   drift apart. `job::job` renders
   the words with `render_shell` first, so a NUL value fails `-n` and `-j` before
   anything runs.
-- **Parallel mode** streams `[label] line` through the `Stream` observer under one
+- **Parallel mode** streams each line unprefixed through the `Stream` observer under one
   shared lock, stdout lines to stdout and stderr lines to stderr, so lines never split
-  each other. The label is `job::label`. At the end one `✗ <line> (<status>)`, or
+  each other. At the end one `✗ <line> (<status>)`, or
   `✗ <line>: <error>` when it could not run, per failed command goes to stderr.
 - **Logs are opt-in**: only with `--log-dir` or `VAI_LOG_DIR` (both clap) does
   `Cli::mode` pass a directory. There is no default log directory.
