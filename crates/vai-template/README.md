@@ -34,7 +34,6 @@ assert_eq!(rows[3].words(), ["cargo", "test", "--target", "x86_64"]);
 - `%{a,b}` is an inline list, with nested brace groups
 - `|key` renders the captured key or index instead of the value
 - `loop` pairs varying placeholders by captured keys (inline lists by position), `matrix` crosses them
-- Each expansion reports what varies, for labelling
 - `load_config` reads TOML or JSON into one ordered `serde_json::Value`
 
 ## Caveats

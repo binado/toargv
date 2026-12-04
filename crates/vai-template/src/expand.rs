@@ -314,28 +314,5 @@ fn render(template: &Template, slots: &[Slot], row: &Row) -> Expansion {
                 .collect::<String>()
         })
         .collect();
-    Expansion::new(words, varying(slots, row))
-}
-
-/// The captures of the row's varying matches, or the value of a list, one
-/// entry per axis in template order.
-fn varying(slots: &[Slot], row: &Row) -> Vec<Vec<String>> {
-    // Rows may list axes in any order; the entries follow template order.
-    let mut ordered: Vec<(usize, usize)> = row.clone();
-    ordered.sort_unstable();
-    ordered
-        .into_iter()
-        .map(|(slot, index)| {
-            let found = &slots[slot].matches[index];
-            if slots[slot].is_list() {
-                vec![found.value.clone()]
-            } else {
-                found
-                    .captures
-                    .iter()
-                    .map(|capture| capture.join("/"))
-                    .collect()
-            }
-        })
-        .collect()
+    Expansion::new(words)
 }

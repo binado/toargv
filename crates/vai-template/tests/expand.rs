@@ -188,7 +188,6 @@ fn an_empty_template_has_no_words() {
         .unwrap();
 
     assert!(command.words().is_empty());
-    assert!(command.varying().is_empty());
 }
 
 #[test]
@@ -1017,90 +1016,6 @@ fn patterns_too_large_to_match_together_are_an_expand_error() {
     assert!(patterns[0].starts_with("file:k0/[!a]"));
 }
 
-fn varying(
-    value: serde_json::Value,
-    words: &[&str],
-    strategy: Option<Strategy>,
-) -> Vec<Vec<Vec<String>>> {
-    let template = Template::parse(words).unwrap();
-    Expander::new(&template)
-        .source(&value)
-        .strategy(strategy)
-        .expand()
-        .unwrap()
-        .iter()
-        .map(|expansion| expansion.varying().to_vec())
-        .collect()
-}
-
-fn axes(rows: &[&[&[&str]]]) -> Vec<Vec<Vec<String>>> {
-    rows.iter()
-        .map(|row| {
-            row.iter()
-                .map(|axis| axis.iter().map(|part| (*part).to_owned()).collect())
-                .collect()
-        })
-        .collect()
-}
-
-#[test]
-fn varying_is_the_capture_of_a_single_axis() {
-    let value = json!({"hello": {"zz": "World", "aa": "Brazil"}});
-
-    assert_eq!(
-        varying(value, &["echo", "%{file:hello/*}"], None),
-        axes(&[&[&["zz"]], &[&["aa"]]])
-    );
-}
-
-#[test]
-fn varying_is_empty_without_a_varying_axis() {
-    assert_eq!(
-        varying(json!({"a": "x"}), &["echo", "%{file:a}"], None),
-        axes(&[&[]])
-    );
-    assert_eq!(varying(json!({"a": "x"}), &["echo"], None), axes(&[&[]]));
-}
-
-#[test]
-fn varying_of_a_loop_has_one_entry_for_each_axis() {
-    let value = json!({"a": {"gnu": "x", "msvc": "y"}, "b": {"gnu": "p", "msvc": "q"}});
-
-    assert_eq!(
-        varying(value, &["%{file:a/*}", "%{file:b/*}"], Some(Strategy::Loop)),
-        axes(&[&[&["gnu"], &["gnu"]], &[&["msvc"], &["msvc"]]])
-    );
-}
-
-#[test]
-fn varying_of_a_matrix_follows_template_order() {
-    let value = json!({"a": {"x": "1", "y": "2"}, "b": {"p": "3", "q": "4"}});
-
-    assert_eq!(
-        varying(
-            value,
-            &["%{file:a/*}", "%{file:b/*}"],
-            Some(Strategy::Matrix)
-        ),
-        axes(&[
-            &[&["x"], &["p"]],
-            &[&["x"], &["q"]],
-            &[&["y"], &["p"]],
-            &[&["y"], &["q"]],
-        ])
-    );
-}
-
-#[test]
-fn varying_keeps_each_capture_of_a_multi_wildcard_pattern() {
-    let value = json!({"a": {"x": {"p": "1", "q": "2"}}});
-
-    assert_eq!(
-        varying(value, &["%{file:a/*/*}"], None),
-        axes(&[&[&["x", "p"]], &[&["x", "q"]]])
-    );
-}
-
 fn without_file(words: &[&str], strategy: Option<Strategy>) -> Result<Vec<Vec<String>>, Error> {
     let template = Template::parse(words).unwrap();
     Expander::new(&template)
@@ -1194,17 +1109,5 @@ fn loop_pairs_lists_by_position_without_a_file_axis() {
     assert_eq!(
         without_file(&["%{a,b}", "%{x,y}"], Some(Strategy::Matrix)).unwrap(),
         lines(&[&["a", "x"], &["a", "y"], &["b", "x"], &["b", "y"]])
-    );
-}
-
-#[test]
-fn a_list_value_is_its_own_varying_entry() {
-    assert_eq!(
-        varying(
-            json!({"t": {"linux": 1, "mac": 2}}),
-            &["%{fast,slow}", "%{file:t/*}"],
-            Some(Strategy::Loop)
-        ),
-        axes(&[&[&["fast"], &["linux"]], &[&["slow"], &["mac"]]])
     );
 }
