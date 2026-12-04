@@ -1,4 +1,4 @@
-//! `--exec`: run the expansions and show what happens.
+//! `-j`: run the expansions and show what happens.
 
 use std::process::ExitStatus;
 
@@ -29,12 +29,12 @@ pub enum Exit {
 /// Sequentially, each command is echoed to standard error and inherits the
 /// terminal. With `--jobs`, output is streamed with each line prefixed by its
 /// command's label, or with `--progress` replaced by a spinner per command.
-pub fn execute(expansions: &[Expansion], exec: crate::cli::Exec) -> Result<Exit, Error> {
+pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, Error> {
     let jobs = expansions
         .iter()
         .map(job::job)
         .collect::<Result<Vec<_>, _>>()?;
-    let crate::cli::Exec { options, progress } = exec;
+    let crate::cli::Run { options, progress } = run;
 
     let parallel = match &options.mode {
         Mode::Sequential => None,
