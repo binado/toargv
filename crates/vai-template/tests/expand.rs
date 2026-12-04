@@ -1,6 +1,6 @@
 use serde_json::json;
-use vai::error::{ExpandError, Found, LookupError, LookupErrorKind};
-use vai::{Error, Strategy, Template, expand};
+use vai_template::error::{ExpandError, Found, LookupError, LookupErrorKind};
+use vai_template::{Error, Strategy, Template, expand};
 
 fn argv(
     value: serde_json::Value,

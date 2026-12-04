@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
 
-use crate::runner::{self, Cancel, Capture, Options};
+use vai_exec::{Cancel, Capture, Options};
 
 /// Parsed `vai` command-line arguments.
 #[derive(Debug, Parser)]
@@ -81,7 +81,7 @@ pub enum Strategy {
     Matrix,
 }
 
-impl From<Strategy> for vai::Strategy {
+impl From<Strategy> for vai_template::Strategy {
     fn from(strategy: Strategy) -> Self {
         match strategy {
             Strategy::Loop => Self::Loop,
@@ -132,8 +132,8 @@ impl Cli {
 
     fn exec_options(&self) -> Exec {
         let mode = match self.jobs {
-            None => runner::Mode::Sequential,
-            Some(workers) => runner::Mode::Parallel {
+            None => vai_exec::Mode::Sequential,
+            Some(workers) => vai_exec::Mode::Parallel {
                 workers,
                 capture: if self.progress {
                     Capture::Log

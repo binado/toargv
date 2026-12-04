@@ -1,15 +1,6 @@
-#![allow(dead_code)] // the other variants belong to the runner, which this file includes only for rendering
-
-#[path = "../src/runner/error.rs"]
-mod error;
-#[path = "../src/runner/render.rs"]
-mod render;
-
-use error::Error;
+use vai_exec::{Error, render_command, render_shell};
 
 use std::process::Command;
-
-use render::{render_command, render_shell};
 
 fn shell(arguments: &[&str]) -> String {
     let owned: Vec<String> = arguments.iter().map(|value| value.to_string()).collect();

@@ -13,6 +13,7 @@ pub mod expand;
 pub mod expansion;
 mod list;
 /// Configuration loading.
+#[cfg(feature = "load")]
 pub mod load;
 mod lookup;
 /// The glob language inside a placeholder.
@@ -23,5 +24,6 @@ pub mod template;
 pub use error::Error;
 pub use expand::{Strategy, expand};
 pub use expansion::Expansion;
+#[cfg(feature = "load")]
 pub use load::load_config;
 pub use template::Template;

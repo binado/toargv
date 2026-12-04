@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::sync::Mutex;
 
-use crate::runner::{Event, Observer, Stream as Source};
+use vai_exec::{Event, Observer, Stream as Source};
 
 /// Writes each output line to the matching stream of this process, prefixed
 /// with its command's label when it has one.

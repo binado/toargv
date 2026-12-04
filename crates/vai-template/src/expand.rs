@@ -44,7 +44,7 @@ pub enum Strategy {
 ///
 /// ```
 /// use serde_json::json;
-/// use vai::{Strategy, Template, expand};
+/// use vai_template::{Strategy, Template, expand};
 ///
 /// let value = json!({"target": {"zz": "wasm32", "aa": "x86_64"}});
 /// let template = Template::parse(["cargo", "%{build,test}", "--target", "%{file:target/*}"])?;
@@ -52,7 +52,7 @@ pub enum Strategy {
 ///
 /// assert_eq!(expansions[0].words(), ["cargo", "build", "--target", "wasm32"]);
 /// assert_eq!(expansions[3].words(), ["cargo", "test", "--target", "x86_64"]);
-/// # Ok::<(), vai::Error>(())
+/// # Ok::<(), vai_template::Error>(())
 /// ```
 pub fn expand(
     value: Option<&Value>,

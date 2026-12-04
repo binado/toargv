@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 
-use crate::runner::{Event, Observer};
 use crate::style;
+use vai_exec::{Event, Observer};
 
 /// Writes each command to standard error, in bold, just before it starts.
 pub struct Echo;

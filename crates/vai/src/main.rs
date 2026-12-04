@@ -1,8 +1,7 @@
 mod cli;
+mod error;
 mod execute;
-mod failure;
 mod job;
-mod runner;
 mod style;
 mod ui;
 
@@ -13,10 +12,10 @@ use std::os::unix::process::ExitStatusExt;
 
 use clap::Parser;
 use cli::{Cli, Mode};
+use error::Error;
 use execute::{Exit, INTERRUPTED, execute};
-use failure::Error;
-use runner::{render_command, render_shell};
-use vai::{Expansion, Template, expand, load_config};
+use vai_exec::{render_command, render_shell};
+use vai_template::{Expansion, Template, expand, load_config};
 
 fn main() {
     let cli = Cli::parse();
@@ -34,7 +33,7 @@ fn main() {
 
 fn run(cli: Cli) -> Result<Exit, Error> {
     let value = cli.config.as_deref().map(load_config).transpose()?;
-    let template = Template::parse(&cli.template).map_err(vai::Error::from)?;
+    let template = Template::parse(&cli.template).map_err(vai_template::Error::from)?;
     let expansions = expand(value.as_ref(), &template, cli.strategy.map(Into::into))?;
 
     match cli.mode() {

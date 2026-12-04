@@ -7,8 +7,8 @@ use std::time::Duration;
 use console::Style;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 
-use crate::runner::{Error, Event, Observer};
 use crate::style;
+use vai_exec::{Error, Event, Observer};
 
 /// The live view on standard error: a spinner per running command, replaced
 /// by a mark when it finishes. Without a terminal it prints one plain line

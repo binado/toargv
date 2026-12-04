@@ -2,8 +2,8 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use crate::runner::Finished;
 use crate::style;
+use vai_exec::Finished;
 
 /// After everything has finished, the failed commands: one line each, and in
 /// progress mode the last lines of each log, since nothing was streamed.

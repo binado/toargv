@@ -1,8 +1,10 @@
+#![cfg(feature = "load")]
+
 use std::fs;
 use std::path::Path;
 
 use tempfile::tempdir;
-use vai::{Error, Expansion, Template, expand, load_config};
+use vai_template::{Error, Expansion, Template, expand, load_config};
 
 fn expand_file(path: &Path, words: &[&str]) -> Vec<Expansion> {
     let value = load_config(path).unwrap();

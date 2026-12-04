@@ -2,13 +2,13 @@
 
 use std::process::ExitStatus;
 
-use vai::Expansion;
+use vai_template::Expansion;
 
-use crate::failure::Error;
+use crate::error::Error;
 use crate::job;
-use crate::runner::{self, Finished, Mode, Observer, Outcome};
 use crate::style;
 use crate::ui::{self, Echo, Progress, Stream};
+use vai_exec::{Finished, Mode, Observer, Outcome};
 
 /// The shell convention for termination by SIGINT.
 pub const INTERRUPTED: i32 = 130;
@@ -54,7 +54,7 @@ pub fn execute(expansions: &[Expansion], exec: crate::cli::Exec) -> Result<Exit,
         (Mode::Parallel { .. }, true) => Box::new(Progress::new()),
         (Mode::Parallel { .. }, false) => Box::new(Stream::new()),
     };
-    let report = runner::run(jobs, &options, observer.as_ref())?;
+    let report = vai_exec::run(jobs, &options, observer.as_ref())?;
     // Release the spinners before anything else is written to stderr.
     drop(observer);
 
@@ -95,7 +95,7 @@ pub fn execute(expansions: &[Expansion], exec: crate::cli::Exec) -> Result<Exit,
 
 /// The first SIGINT, SIGTERM or SIGHUP stops new commands and terminates the
 /// running ones; the next one kills them and exits.
-fn install_signal_handler(cancel: &runner::Cancel) {
+fn install_signal_handler(cancel: &vai_exec::Cancel) {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let cancel = cancel.clone();

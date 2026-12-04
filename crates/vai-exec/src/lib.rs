@@ -1,8 +1,11 @@
-//! Running commands, one at a time or in parallel, and reporting what happens.
+//! Run commands one at a time or in parallel, and observe what happens.
 //!
 //! [`run`] takes the commands as [`Job`]s and tells an [`Observer`] about each
 //! one through [`Event`]s. It decides nothing about presentation: whoever
-//! calls it shows the events however it likes.
+//! calls it shows the events however it likes. Commands are spawned directly,
+//! never through a shell; [`render_shell`] and [`render_command`] show one as
+//! shell syntax.
+#![warn(missing_docs)]
 
 mod cancel;
 mod error;
@@ -159,7 +162,6 @@ pub struct Finished {
     /// The exit status, or why there is none.
     pub result: Result<ExitStatus, Error>,
     /// How long it took.
-    #[allow(dead_code)] // read by library users once the runner is its own crate
     pub elapsed: Duration,
 }
 

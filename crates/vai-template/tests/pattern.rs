@@ -1,4 +1,4 @@
-use vai::pattern::{Pattern, PatternErrorKind};
+use vai_template::pattern::{Pattern, PatternErrorKind};
 
 fn at(source: &str, offset: usize, kind: PatternErrorKind) {
     let error = Pattern::parse(source).unwrap_err();

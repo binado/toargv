@@ -1,0 +1,26 @@
+[package]
+name = "vai-template"
+description = "Expand %{...} glob placeholders over a JSON value and inline lists into rows of words"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/vai-template"
+readme = "README.md"
+keywords = ["template", "glob", "toml", "json", "expansion"]
+categories = ["template-engine", "config"]
+
+[features]
+default = ["load"]
+# Read TOML and JSON files into a `serde_json::Value` with `load_config`.
+load = ["dep:toml"]
+
+[dependencies]
+globset = { version = "0.4.22", default-features = false }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+thiserror = "2.0"
+toml = { version = "1.0", features = ["preserve_order"], optional = true }
+
+[dev-dependencies]
+tempfile = "3.20"

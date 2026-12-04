@@ -3,9 +3,9 @@
 use std::process::Command;
 
 use thiserror::Error;
-use vai::Expansion;
+use vai_template::Expansion;
 
-use crate::runner::Job;
+use vai_exec::Job;
 
 /// Process execution was requested for an expansion with no words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]

@@ -1,6 +1,6 @@
-use vai::Template;
-use vai::error::{TemplateError, TemplateErrorKind};
-use vai::pattern::PatternErrorKind;
+use vai_template::Template;
+use vai_template::error::{TemplateError, TemplateErrorKind};
+use vai_template::pattern::PatternErrorKind;
 
 fn parse_error(words: &[&str]) -> (usize, usize, TemplateErrorKind) {
     let TemplateError {

@@ -692,12 +692,31 @@ dependencies = [
  "clap",
  "console",
  "ctrlc",
- "globset",
  "indicatif",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "vai-exec",
+ "vai-template",
+]
+
+[[package]]
+name = "vai-exec"
+version = "0.2.0"
+dependencies = [
  "jiff",
  "nix",
- "serde_json",
  "shlex",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "vai-template"
+version = "0.2.0"
+dependencies = [
+ "globset",
+ "serde_json",
  "tempfile",
  "thiserror",
  "toml",
