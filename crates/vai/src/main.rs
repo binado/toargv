@@ -63,7 +63,7 @@ fn run(cli: Cli) -> Result<Exit, Error> {
             )?;
             Ok(Exit::Success)
         }
-        Mode::Exec(exec) => execute(&expansions, exec),
+        Mode::Run(run) => execute(&expansions, run),
     }
 }
 
