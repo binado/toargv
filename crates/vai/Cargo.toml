@@ -10,6 +10,7 @@ documentation = "https://docs.rs/vai"
 readme = "../../README.md"
 keywords = ["cli", "configuration", "arguments", "argv", "toml"]
 categories = ["command-line-utilities", "config"]
+exclude = ["AGENTS.md", "CLAUDE.md"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive", "env"] }

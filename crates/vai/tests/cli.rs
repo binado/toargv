@@ -1380,7 +1380,7 @@ mod signals {
 
     const WAIT: Duration = Duration::from_secs(15);
 
-    /// Starts `vai --exec --jobs 2` over two commands that run `script` with
+    /// Starts `vai --jobs 2` over two commands that run `script` with
     /// their key as `$0` and `dir` as `$1`.
     fn spawn_vai(config: &str, dir: &Path, script: &str, grace_ms: &str) -> Child {
         command(&[
