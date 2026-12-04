@@ -42,8 +42,8 @@ One crate, `crates/vai`, with a library and the CLI binary. The library modules 
 - **`load`** — TOML or JSON into one ordered `serde_json::Value`.
 - **`command`** — `Cmd` and the conversion to `Command`.
 
-The binary declares `cli`, `exec`, `pool` and `children` as private modules; they are
-not part of the library API and use only its public items:
+The binary declares `cli`, `exec`, `pool`, `children` and `style` as private modules;
+they are not part of the library API and use only its public items:
 
 - **`pool`** — the worker pool: `run_pool` drains a queue on N scoped threads, and
   `Stop` is the shared two-level flag (`request`: start nothing new; `interrupt`:
@@ -51,13 +51,15 @@ not part of the library API and use only its public items:
 - **`children`** — the registry of running children for `--jobs`. On unix each child
   leads its own process group (`process_group(0)`); the first SIGINT, SIGTERM or
   SIGHUP sends SIGTERM to every registered group, waits a fixed 5 s grace period,
-  then SIGKILLs, and a group stays registered until it is empty, since a grandchild can
-  outlive its leader; a second signal SIGKILLs at once and exits 130. It signals groups with `nix::killpg`, so the crate has no
-  `unsafe`. `run_sequential` does not use it: it inherits the terminal.
-
+  then SIGKILLs. A group stays registered until it is empty, since a grandchild can
+  outlive its leader. A second signal SIGKILLs at once and exits 130. It signals
+  groups with `nix::killpg`, so the crate has no `unsafe`. `run_sequential` does not
+  use it: it inherits the terminal.
 - **`exec`** — running a `Vec<Cmd>`: echo, spawn, wait, labels, streaming, logs, the
   progress view and `Outcome`. It no longer owns the worker pool or signal handling.
   It stays free of clap parsing; it receives the resolved `ExecOptions`.
+- **`style`** — the colors of messages on stderr and of `--help`. Every style
+  goes through `console` with `for_stderr`, so `NO_COLOR` and non-terminals get plain text.
 - **`cli`** — clap and `Mode`. It does not walk paths. Its strategy enum maps onto
   `expand::Strategy`.
 - **`main`** — load once, parse once, expand once, then print or spawn. It does not

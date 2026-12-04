@@ -2,6 +2,7 @@ mod children;
 mod cli;
 mod exec;
 mod pool;
+mod style;
 
 use std::process::{self, Command, ExitStatus};
 
@@ -24,7 +25,7 @@ fn main() {
         Ok(Outcome::Failed(status)) => process::exit(exit_code(status)),
         Ok(Outcome::Interrupted) => process::exit(INTERRUPTED),
         Err(error) => {
-            eprintln!("error: {error}");
+            style::error(error);
             process::exit(1);
         }
     }

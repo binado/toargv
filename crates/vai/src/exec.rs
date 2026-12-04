@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::children::{Registry, install_signal_handler};
 use crate::cli::ExecOptions;
 use crate::pool::{Stop, lock, run_pool};
+use crate::style;
 use console::Style;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use std::sync::Arc;
@@ -33,7 +34,7 @@ pub enum Outcome {
 /// written to standard error just before its command starts.
 pub fn run_sequential(commands: &[Cmd], options: &ExecOptions) -> Result<Outcome, Error> {
     let prepared = prepare(commands)?;
-    let echo = Style::new().bold().for_stderr();
+    let echo = style::echo();
     let mut first_failure: Option<Result<ExitStatus, Error>> = None;
 
     for (mut command, line) in prepared {
@@ -103,8 +104,8 @@ pub fn run_parallel(
     let prepared = prepare(commands)?;
     let run_dir = log_dir.map(create_run_dir).transpose()?;
     if progress && run_dir.is_none() {
-        eprintln!(
-            "warning: no log directory set, command output is discarded; use --log-dir to keep it"
+        style::warning(
+            "no log directory set, command output is discarded; use --log-dir to keep it",
         );
     }
     let width = prepared.len().to_string().len();
@@ -148,7 +149,7 @@ pub fn run_parallel(
     if !interrupted {
         report_failures(&finished, progress);
         if progress && run_dir.is_none() && finished.iter().any(Finished::failed) {
-            eprintln!("output was discarded; rerun with --log-dir to see why");
+            style::hint("output was discarded; rerun with --log-dir to see why");
         }
     }
     if let Some(dir) = &run_dir {
@@ -376,9 +377,9 @@ impl View {
             running: ProgressStyle::with_template("{spinner:.cyan} {wide_msg} {elapsed:.dim}")
                 .expect("valid template"),
             done: ProgressStyle::with_template("{wide_msg}").expect("valid template"),
-            ok: Style::new().green().for_stderr(),
-            failed: Style::new().red().for_stderr(),
-            dim: Style::new().dim().for_stderr(),
+            ok: style::success(),
+            failed: style::failure(),
+            dim: style::dim(),
         }
     }
 
@@ -432,6 +433,7 @@ impl View {
 /// After everything has finished, the failed commands: one line each, and in
 /// progress mode the last lines of each log, since nothing was streamed.
 fn report_failures(finished: &[Finished], progress: bool) {
+    let failed = style::failure();
     for done in finished.iter().filter(|done| done.failed()) {
         match (&done.result, &done.log) {
             (Ok(status), Some(log)) if progress => {
@@ -441,8 +443,12 @@ fn report_failures(finished: &[Finished], progress: bool) {
                     eprintln!("{line}");
                 }
             }
-            (Ok(status), _) => eprintln!("✗ {} ({status})", done.line),
-            (Err(error), _) => eprintln!("✗ {}: {error}", done.line),
+            (Ok(status), _) => {
+                eprintln!("{}", failed.apply_to(format!("✗ {} ({status})", done.line)))
+            }
+            (Err(error), _) => {
+                eprintln!("{}", failed.apply_to(format!("✗ {}: {error}", done.line)))
+            }
         }
     }
 }
