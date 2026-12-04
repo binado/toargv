@@ -111,12 +111,14 @@ look at the document. Parse errors carry the argument index and byte offset; an
 unclosed placeholder reports the opener, and a bad pattern reports the offset inside
 the body shifted to the word.
 
-A body is an optional selector followed by a pattern. `Template::parse` strips a
-leading `k:` or `v:` before `Pattern::parse`; `v:` and no prefix select the match's
-value, and `k:` renders the one key or index captured by its pattern. A `k:` pattern
-must have exactly one non-literal segment and no `**`, checked at parse time
-(`KeyPatternWithoutWildcard`, `KeyPatternWithManyWildcards`, `KeyPatternWithGlobStar`).
-`\:` escapes the prefix. Equal patterns share one slot whatever their selectors.
+A body is a pattern optionally followed by a modifier. `Template::parse` splits at
+the first `|` outside escapes, `[...]` and `{...}` (`find_top_level`) before
+`Pattern::parse`; no modifier selects the match's value, and `|key` renders the one
+key or index captured by its pattern. Any other modifier is `UnknownModifier`. A
+`|key` pattern must have exactly one non-literal segment and no `**`, checked at parse
+time (`KeyPatternWithoutWildcard`, `KeyPatternWithManyWildcards`,
+`KeyPatternWithGlobStar`). `\|` is a literal `|`. Equal patterns share one slot
+whatever their selectors.
 
 A pattern is a globset glob built with `literal_separator(true)` and
 `backslash_escape(true)`; `.` is an ordinary character. `Pattern::parse` splits the
@@ -140,7 +142,7 @@ repeat.
 Each match carries captures, one per non-literal segment, taken by position from
 the matched path, which is exact because a pattern has at most one `**`. A capture is
 the list of path segments it spanned, so a zero-level `**` and an empty key differ;
-`k:` renders its one segment. A single match is a constant, not a varying
+`|key` renders its one segment. A single match is a constant, not a varying
 axis. Equal patterns are interned into one slot. Equality compares the globs'
 regexes, not source text: `a` and `\a` are equal, `{x,y}` and `{y,x}` are not. So
 the same pattern used twice is one axis; two different patterns are two axes even

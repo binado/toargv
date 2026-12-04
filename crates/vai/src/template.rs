@@ -48,9 +48,9 @@ fn key_pattern_error(pattern: &Pattern) -> Option<TemplateErrorKind> {
 impl Template {
     /// Parses a command template from words that have already been split.
     ///
-    /// Each word stays one argument. `%{pattern}` and `%{v:pattern}` select
-    /// values. `%{k:pattern}` selects the key or index matched by the pattern's
-    /// single non-literal segment, which cannot be `**`. See [`Pattern`] for
+    /// Each word stays one argument. `%{pattern}` selects values.
+    /// `%{pattern|key}` selects the key or index matched by the pattern's
+    /// single non-literal segment, which cannot be `**`; `\|` is a literal `|`. See [`Pattern`] for
     /// the pattern language. `%%{` is a literal `%{`. Every other character
     /// outside a placeholder, braces included, is literal.
     ///
@@ -107,14 +107,21 @@ fn parse_word(
                 });
             };
             let body = &word[body_start..body_start + body_len];
-            let (selector, source) = if let Some(source) = body.strip_prefix("k:") {
-                (Selector::Key, source)
-            } else if let Some(source) = body.strip_prefix("v:") {
-                (Selector::Value, source)
-            } else {
-                (Selector::Value, body)
+            let (source, selector) = match find_top_level(body, '|') {
+                None => (body, Selector::Value),
+                Some(bar) => {
+                    let modifier = &body[bar + 1..];
+                    if modifier != "key" {
+                        return Err(TemplateError {
+                            argument,
+                            offset: body_start + bar + 1,
+                            kind: TemplateErrorKind::UnknownModifier(modifier.to_owned()),
+                        });
+                    }
+                    (&body[..bar], Selector::Key)
+                }
             };
-            let pattern_start = body_start + (body.len() - source.len());
+            let pattern_start = body_start;
             let pattern = Pattern::parse(source).map_err(|error| TemplateError {
                 argument,
                 offset: pattern_start + error.offset,
@@ -166,6 +173,26 @@ fn body_length(text: &str) -> Option<usize> {
                     return Some(index);
                 }
             }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Byte offset of the first `target` in `text` outside escapes, `[...]`
+/// classes and `{...}` groups.
+fn find_top_level(text: &str, target: char) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut chars = text.char_indices();
+    while let Some((index, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '[' => skip_class(&mut chars)?,
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            _ if c == target && depth == 0 => return Some(index),
             _ => {}
         }
     }

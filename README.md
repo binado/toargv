@@ -49,7 +49,7 @@ $ vai params.toml --json -- cargo build --target '%{target/*}'
 
 ## Placeholders
 
-`%{pattern}` and `%{v:pattern}` both select values. A pattern is a path of segments separated by `/`. Each segment matches one level of the document: an object key, or an array element by its zero-based decimal index. Matching is done by [globset](https://docs.rs/globset), the glob library behind ripgrep.
+`%{pattern}` selects values. A pattern is a path of segments separated by `/`. Each segment matches one level of the document: an object key, or an array element by its zero-based decimal index. Matching is done by [globset](https://docs.rs/globset), the glob library behind ripgrep.
 
 | Segment | Matches |
 |---|---|
@@ -65,9 +65,9 @@ No segment matches across a `/`, and every `/` separates segments, even inside `
 
 `%{builds/*/target}` reads `target` inside each child of `builds`. `%{builds/{gnu,musl}/target}` reads two named children. `%{**/target}` reads every `target` at any depth. A pattern can hold several wildcards. Paths that do not match are skipped, and a matched value must be a string, number, or boolean. When a pattern matches an array or object, the error says what it found and suggests `pattern/*` for each element or value, and the first element or key as an example of selecting one.
 
-`%{k:pattern}` renders the object key or array index matched by the pattern's one non-literal segment. The pattern must have exactly one segment that is not a plain key name (`*`, `?`, a class, or an alternation) and cannot contain `**`. It must still end on a string, number, or boolean. For example, `echo '%{k:builds/*/target}' '%{v:builds/*/target}'` pairs each child key with its target value. A `k:` and a `v:` placeholder with the same pattern share one axis. A pattern that matches once gives a constant key, and `*` over an array gives the index.
+`%{pattern|key}` renders the object key or array index matched by the pattern's one non-literal segment. The pattern must have exactly one segment that is not a plain key name (`*`, `?`, a class, or an alternation) and cannot contain `**`. It must still end on a string, number, or boolean. For example, `echo '%{builds/*/target|key}' '%{builds/*/target}'` pairs each child key with its target value. A `|key` and a plain placeholder with the same pattern share one axis. A pattern that matches once gives a constant key, and `*` over an array gives the index.
 
-The `k:` and `v:` prefixes are reserved at the start of a placeholder. Escape the colon to select a literal key starting with either prefix, as in `%{k\:name}` or `%{v\:name}`.
+`|key` is the only modifier. A `|` outside `[...]` and `{...}` starts it, so escape a literal one, as in `%{a\|b}`.
 
 `%{hello/*}` matches every element of an array, so each element becomes its own command:
 

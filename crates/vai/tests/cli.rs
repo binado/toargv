@@ -78,7 +78,7 @@ fn key_placeholders_print_as_one_quoted_argument() {
     let (_directory, config) = fixture("[m]\n\"a b\" = \"1\"\nc = \"2\"\n");
 
     assert_stdout(
-        vai(&[&config, "--", "echo", "%{k:m/*}=%{v:m/*}"]),
+        vai(&[&config, "--", "echo", "%{m/*|key}=%{m/*}"]),
         "echo 'a b=1'\necho 'c=2'\n",
     );
 }
@@ -1222,7 +1222,15 @@ mod signals {
     /// their key as `$0` and `dir` as `$1`.
     fn spawn_vai(config: &str, dir: &Path, script: &str, grace_ms: &str) -> Child {
         command(&[
-            config, "--exec", "--jobs", "2", "--", "sh", "-c", script, "%{k:n/*}",
+            config,
+            "--exec",
+            "--jobs",
+            "2",
+            "--",
+            "sh",
+            "-c",
+            script,
+            "%{n/*|key}",
         ])
         .arg(dir)
         .env("VAI_GRACE_MS", grace_ms)
