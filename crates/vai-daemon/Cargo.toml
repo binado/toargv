@@ -12,5 +12,9 @@ exclude = ["AGENTS.md", "CLAUDE.md"]
 publish = false
 
 [dependencies]
+serde_json = "1.0"
 thiserror = "2.0"
 vai-proto = { version = "0.3.0", path = "../vai-proto" }
+
+[dev-dependencies]
+tempfile = "3.20"

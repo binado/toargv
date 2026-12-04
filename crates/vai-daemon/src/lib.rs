@@ -9,7 +9,9 @@
 mod paths;
 mod schedule;
 mod state;
+mod store;
 
 pub use paths::{Paths, PathsError};
 pub use schedule::{Start, schedule};
 pub use state::{Cancellation, End, Job, State, StateError};
+pub use store::{Scan, Store, StoreError};
