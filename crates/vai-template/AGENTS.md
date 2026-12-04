@@ -120,7 +120,7 @@ twice is one axis; two different patterns are two axes even when their keys coin
 
 Zero or one varying axis needs no strategy: one axis produces one command per match,
 and loop and matrix agree. Passing a strategy then does not change the result. Two or
-more varying axes require `Strategy`:
+more varying axes require `Strategy`, or it is `StrategyRequired`:
 
 - `Loop` pairs axes whose capture lists are equal, with row order from the first
   `file:` axis. List axes have no captures and pair by position, so a length

@@ -35,11 +35,13 @@ vai [CONFIG] [--json | --check | -n | -j N [--keep-going] [--progress] [--log-di
 `last = true` is the clap boundary. The first `--` ends vai's options; a later `--` is
 an ordinary template word. Placeholders are not parsed by a clap value parser: value
 parsers run per word, before the file is loaded and before the other words exist.
-`-s` is expansion input, not a mode.
+`-s` is expansion input, not a mode. An explicit `--log-dir` without `-j` above 1 or
+`--progress` is a usage error; `VAI_LOG_DIR` is ignored there.
 
 All modes load once and expand once, then use `Cli::mode`:
 
 - default prints one shell-quoted line per command;
+- `--json` prints the argv arrays as one JSON array, and conflicts with every other mode;
 - `--check` expands and discards the result;
 - `-j 1` echoes each command to stderr, then spawns it, in order, in the inherited
   terminal, and stops at the first nonzero status; with `--keep-going` it runs every
@@ -70,7 +72,7 @@ with no words: print emits one blank line, `--check` succeeds, and `-j` and `-n`
   `✗ <line>: <error>` when it could not run, per failed command goes to stderr.
 - **Logs are opt-in**: only with `--log-dir` or `VAI_LOG_DIR` (both clap) does
   `Cli::mode` pass a directory. There is no default log directory.
-- **Interrupts**: the first signal calls `Cancel::terminate`, and `run` reports
+- **Interrupts**: the first SIGINT, SIGTERM or SIGHUP calls `Cancel::terminate`, and `run` reports
   `Outcome::Interrupted` (exit 130); a second calls `Cancel::kill` and exits 130 at
   once.
 - **`--progress`** is the other, exclusive presentation: an indicatif `MultiProgress`

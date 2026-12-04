@@ -7,13 +7,14 @@ console. It does no printing, signal handling or `process::exit`. The crate is
 
 ## API
 
-- **`Job`**, **`Event`** (`Started`, `Output`, `Finished`), **`Observer`** (a blanket
+- **`Job`**, **`Stream`** (`Stdout`, `Stderr`), **`Event`** (`Started`, `Output`, `Finished`), **`Observer`** (a blanket
   impl covers `Fn(Event) + Sync`), **`Options`** (`keep_going`, `Mode`).
 - **`Mode`**: `Sequential`, or `Parallel { workers, capture, log_dir, cancel }`.
   `Sequential` inherits the terminal and never fires `Output`.
 - **`Capture`**: `Lines` pipes output into `Output` events; `Log` writes to the log
   file or null.
-- **`Report`**: `outcome`, `finished`, `run_dir`.
+- **`Report`**: `outcome` (`Outcome`: `Success`, `Failed`, `Interrupted`), `finished`
+  (`Finished`: `line`, `log`, `result`, `elapsed`), `run_dir`.
 - **`Error`**: `Execute`, `Log`, `Unquotable`.
 
 ## Modules
@@ -27,6 +28,10 @@ console. It does no printing, signal handling or `process::exit`. The crate is
   through `nix::killpg`. It lives in `Mode::Parallel`. A failure without `keep_going`
   stops only its own run, through a flag local to that run, so a `Cancel` is reusable
   until it is cancelled.
+- **`sequential`** and **`parallel`** — the two `Mode`s behind `run`. `sequential`
+  runs jobs in order with inherited streams and stops at the first failure unless
+  `keep_going`. `parallel` creates the run directory, numbers the logs, and runs the
+  jobs through `pool`, stopping on a failure or an interrupt.
 - **`pool`** — `run_pool` drains a queue on N scoped threads while a `stopped`
   predicate is false.
 - **`render`** — `render_shell` and `render_command`, quoting with `shlex::try_quote`.
@@ -43,7 +48,7 @@ console. It does no printing, signal handling or `process::exit`. The crate is
   64 KiB arrives in pieces.
 - With a `log_dir`, each command's raw lines are teed to `<dir>/<UTC stamp>/<n>.log`
   (`n` from 1, zero-padded to the width of the job count; the stamp gains `-2`, `-3`
-  on a clash).
+  on a clash); its first line is `$ ` and the rendered command.
 - `run` renders every command before spawning the first. `Command` hides a NUL byte
   from rendering, so callers render the words with `render_shell` first.
 

@@ -32,7 +32,7 @@ of templates, `Value`, clap, indicatif and console. Check with
 ## Commands
 
 ```sh
-mise run ci # format-check + lint + test + build + doc
+mise run ci # format-check + lint + test + test-minimal + build + doc
 
 cargo build --workspace
 cargo test --workspace
