@@ -1,7 +1,9 @@
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use clap::{Parser, ValueEnum};
+use clap::error::ErrorKind;
+use clap::parser::ValueSource;
+use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 
 use vai_exec::{Cancel, Capture, Options};
 
@@ -53,10 +55,10 @@ pub struct Cli {
     #[arg(long, short = 'p', requires = "jobs", conflicts_with = "check")]
     pub progress: bool,
 
-    /// Also write each command's raw output under this directory (--jobs only).
+    /// Also write each command's raw output under this directory (-j above 1 or --progress).
     ///
-    /// Only used with --jobs; otherwise ignored, so the environment variable
-    /// never makes an unrelated invocation fail.
+    /// Passing the flag without them is an error; the environment variable is ignored
+    /// there, so it never makes an unrelated invocation fail.
     #[arg(long, value_name = "DIR", env = "VAI_LOG_DIR")]
     pub log_dir: Option<PathBuf>,
 
@@ -108,6 +110,28 @@ pub struct Run {
 }
 
 impl Cli {
+    /// Parses the process arguments, exiting with a usage error on a bad combination.
+    pub fn parse_args() -> Self {
+        let mut command = Self::command();
+        let matches = command.clone().get_matches();
+        let cli = Self::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+        let explicit_log_dir = matches.value_source("log_dir") == Some(ValueSource::CommandLine);
+        if explicit_log_dir && !cli.runs_in_parallel() {
+            command
+                .error(
+                    ErrorKind::ArgumentConflict,
+                    "--log-dir needs -j above 1 or --progress; `-j 1` runs in your terminal",
+                )
+                .exit();
+        }
+        cli
+    }
+
+    fn runs_in_parallel(&self) -> bool {
+        self.jobs
+            .is_some_and(|workers| workers.get() > 1 || self.progress)
+    }
+
     /// Resolves parsed flags into one mutually exclusive operating mode.
     pub fn mode(&self) -> Mode {
         if self.check {
@@ -124,7 +148,7 @@ impl Cli {
     }
 
     fn run_options(&self, workers: NonZeroUsize) -> Run {
-        let mode = if workers.get() == 1 && !self.progress {
+        let mode = if !self.runs_in_parallel() {
             vai_exec::Mode::Sequential
         } else {
             vai_exec::Mode::Parallel {

@@ -10,7 +10,6 @@ use std::process::{self, ExitStatus};
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 
-use clap::Parser;
 use cli::{Cli, Mode};
 use error::Error;
 use execute::{Exit, INTERRUPTED, execute};
@@ -18,7 +17,7 @@ use vai_exec::{render_command, render_shell};
 use vai_template::{Expander, Expansion, Template, load_config};
 
 fn main() {
-    let cli = Cli::parse();
+    let cli = Cli::parse_args();
 
     match run(cli) {
         Ok(Exit::Success) => {}

@@ -988,6 +988,33 @@ fn log_dir_is_ignored_without_jobs() {
     assert_stdout(output, "echo hi\n");
 }
 
+#[test]
+fn log_dir_flag_without_a_parallel_run_is_a_usage_error() {
+    let (directory, config) = fixture("");
+    let logs = directory.path().join("logs");
+    let logs = logs.to_str().unwrap();
+
+    for flags in [&[][..], &["-j", "1"], &["-n"]] {
+        let mut arguments = vec![config.as_str(), "--log-dir", logs];
+        arguments.extend(flags);
+        arguments.extend(["--", "true"]);
+        assert_eq!(vai(&arguments).status.code(), Some(2), "{flags:?}");
+    }
+    assert!(!directory.path().join("logs").exists());
+}
+
+#[test]
+fn log_dir_environment_variable_is_ignored_by_one_job() {
+    let (_directory, config) = fixture("");
+
+    let output = command(&[&config, "-j", "1", "--", "true"])
+        .env("VAI_LOG_DIR", "/nonexistent/vai")
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn jobs_stops_starting_commands_after_a_failure() {
