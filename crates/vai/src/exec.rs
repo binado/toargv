@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crate::children::{Registry, install_signal_handler};
 use crate::cli::ExecOptions;
@@ -13,6 +13,7 @@ use crate::pool::{Stop, lock, run_pool};
 use crate::style;
 use console::Style;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
+use jiff::Timestamp;
 use std::sync::Arc;
 use vai::{Cmd, Error, render_command};
 
@@ -494,7 +495,7 @@ fn create_run_dir(logs: &Path) -> Result<PathBuf, Error> {
     };
     fs::create_dir_all(logs).map_err(log_error(logs))?;
 
-    let stamp = utc_stamp(SystemTime::now());
+    let stamp = Timestamp::now().strftime("%Y%m%d-%H%M%S").to_string();
     for attempt in 1.. {
         let name = if attempt == 1 {
             stamp.clone()
@@ -509,32 +510,4 @@ fn create_run_dir(logs: &Path) -> Result<PathBuf, Error> {
         }
     }
     unreachable!("an unbounded range always yields another attempt")
-}
-
-/// Formats a time as `yyyymmdd-HHMMSS` in UTC.
-fn utc_stamp(time: SystemTime) -> String {
-    let seconds = time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let (year, month, day) = civil_from_days(seconds / 86_400);
-    let of_day = seconds % 86_400;
-    format!(
-        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
-        of_day / 3600,
-        of_day / 60 % 60,
-        of_day % 60
-    )
-}
-
-/// Converts days since 1970-01-01 to a proleptic Gregorian date, following
-/// Howard Hinnant's `civil_from_days`.
-fn civil_from_days(days: u64) -> (u64, u64, u64) {
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let doe = z % 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + u64::from(month <= 2);
-    (year, month, day)
 }
