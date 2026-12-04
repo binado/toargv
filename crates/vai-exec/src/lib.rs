@@ -245,3 +245,7 @@ fn spawn_error(command: &Command, source: std::io::Error) -> Error {
         source,
     }
 }
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}

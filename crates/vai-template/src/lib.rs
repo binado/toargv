@@ -27,3 +27,7 @@ pub use expansion::Expansion;
 #[cfg(feature = "load")]
 pub use load::load_config;
 pub use template::Template;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}
