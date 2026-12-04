@@ -844,6 +844,37 @@ fn jobs_never_split_a_line_across_commands() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn jobs_group_each_commands_output_until_it_finishes() {
+    let (directory, config) = fixture("[n]\na = \"a\"\nb = \"b\"\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "-j",
+            "2",
+            "--",
+            "sh",
+            "-c",
+            "for i in 1 2 3; do echo $0-$i; sleep 0.1; done; echo $0-err >&2",
+            "%{file:n/*}",
+        ],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    let out = lines(&output.stdout);
+    assert!(
+        out == ["a-1", "a-2", "a-3", "b-1", "b-2", "b-3"]
+            || out == ["b-1", "b-2", "b-3", "a-1", "a-2", "a-3"],
+        "{out:?}"
+    );
+    let mut err = lines(&output.stderr);
+    err.sort();
+    assert_eq!(err, ["a-err", "b-err"]);
+}
+
 #[test]
 fn log_dir_is_ignored_without_jobs() {
     let (_directory, config) = fixture("");

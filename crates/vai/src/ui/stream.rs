@@ -1,15 +1,22 @@
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::sync::Mutex;
 
 use vai_exec::{Event, Observer, Stream as Source};
 
-/// Writes each output line, unchanged, to the matching stream of this process.
+/// Holds each command's output until it finishes, then writes it unchanged to
+/// the matching streams of this process: standard output, then standard error.
 ///
-/// The lock covers the writes, so lines of different commands never split each
-/// other.
+/// The lock covers the writes, so the output of different commands never mixes.
 #[derive(Default)]
 pub struct Stream {
-    write: Mutex<()>,
+    held: Mutex<HashMap<usize, Held>>,
+}
+
+#[derive(Default)]
+struct Held {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
 }
 
 impl Stream {
@@ -20,21 +27,40 @@ impl Stream {
 
 impl Observer for Stream {
     fn event(&self, event: Event<'_>) {
-        if let Event::Output { stream, line, .. } = event {
-            let _guard = self.write.lock().unwrap_or_else(|e| e.into_inner());
-            // Write errors are ignored: the reader must keep draining the pipe.
-            let _ = match stream {
-                Source::Stdout => emit(io::stdout().lock(), line),
-                Source::Stderr => emit(io::stderr().lock(), line),
-            };
+        match event {
+            Event::Output { id, stream, line } => {
+                let mut held = lock(&self.held);
+                let held = held.entry(id).or_default();
+                let buffer = match stream {
+                    Source::Stdout => &mut held.stdout,
+                    Source::Stderr => &mut held.stderr,
+                };
+                buffer.extend_from_slice(line);
+                if !line.ends_with(b"\n") {
+                    buffer.push(b'\n');
+                }
+            }
+            Event::Finished { id, .. } => {
+                let mut held = lock(&self.held);
+                if let Some(Held { stdout, stderr }) = held.remove(&id) {
+                    // Write errors are ignored: nothing is left to drain.
+                    let _ = emit(io::stdout().lock(), &stdout);
+                    let _ = emit(io::stderr().lock(), &stderr);
+                }
+            }
+            _ => {}
         }
     }
 }
 
-fn emit(mut out: impl Write, line: &[u8]) -> io::Result<()> {
-    out.write_all(line)?;
-    if !line.ends_with(b"\n") {
-        out.write_all(b"\n")?;
+fn emit(mut out: impl Write, bytes: &[u8]) -> io::Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
     }
+    out.write_all(bytes)?;
     out.flush()
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
