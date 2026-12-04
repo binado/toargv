@@ -1,29 +1,29 @@
-mod children;
 mod cli;
-mod exec;
-mod pool;
+mod error;
+mod execute;
+mod job;
 mod style;
+mod ui;
 
-use std::process::{self, Command, ExitStatus};
+use std::process::{self, ExitStatus};
 
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 
 use clap::Parser;
 use cli::{Cli, Mode};
-use exec::Outcome;
-use vai::{Cmd, Template, expand, load_config, render_command, render_shell};
-
-/// The shell convention for termination by SIGINT.
-const INTERRUPTED: i32 = 130;
+use error::Error;
+use execute::{Exit, INTERRUPTED, execute};
+use vai_exec::{render_command, render_shell};
+use vai_template::{Expansion, Template, expand, load_config};
 
 fn main() {
     let cli = Cli::parse();
 
     match run(cli) {
-        Ok(Outcome::Success) => {}
-        Ok(Outcome::Failed(status)) => process::exit(exit_code(status)),
-        Ok(Outcome::Interrupted) => process::exit(INTERRUPTED),
+        Ok(Exit::Success) => {}
+        Ok(Exit::Failed(status)) => process::exit(exit_code(status)),
+        Ok(Exit::Interrupted) => process::exit(INTERRUPTED),
         Err(error) => {
             style::error(error);
             process::exit(1);
@@ -31,46 +31,41 @@ fn main() {
     }
 }
 
-fn run(cli: Cli) -> Result<Outcome, vai::Error> {
+fn run(cli: Cli) -> Result<Exit, Error> {
     let value = cli.config.as_deref().map(load_config).transpose()?;
-    let template = Template::parse(&cli.template)?;
-    let commands = expand(value.as_ref(), &template, cli.strategy.map(Into::into))?;
+    let template = Template::parse(&cli.template).map_err(vai_template::Error::from)?;
+    let expansions = expand(value.as_ref(), &template, cli.strategy.map(Into::into))?;
 
     match cli.mode() {
-        Mode::Check => Ok(Outcome::Success),
+        Mode::Check => Ok(Exit::Success),
         Mode::Print => {
-            print_lines(commands.iter().map(|cmd| render_shell(&cmd.argv())))?;
-            Ok(Outcome::Success)
+            print_lines(
+                expansions
+                    .iter()
+                    .map(|expansion| Ok(render_shell(expansion.words())?)),
+            )?;
+            Ok(Exit::Success)
         }
         Mode::Json => {
-            let argv: Vec<_> = commands.iter().map(Cmd::argv).collect();
+            let argv: Vec<_> = expansions.iter().map(Expansion::words).collect();
             let json = serde_json::to_string(&argv).expect("argv strings serialize to JSON");
             println!("{json}");
-            Ok(Outcome::Success)
+            Ok(Exit::Success)
         }
         Mode::DryRun => {
             print_lines(
-                commands
+                expansions
                     .iter()
-                    .map(|cmd| render_command(&Command::try_from(cmd)?)),
+                    .map(|expansion| Ok(render_command(&job::command(expansion)?)?)),
             )?;
-            Ok(Outcome::Success)
+            Ok(Exit::Success)
         }
-        Mode::Exec(options) => match options.jobs {
-            Some(jobs) => exec::run_parallel(
-                &commands,
-                jobs,
-                options.keep_going,
-                options.progress,
-                options.log_dir.as_deref(),
-            ),
-            None => exec::run_sequential(&commands, &options),
-        },
+        Mode::Exec(exec) => execute(&expansions, exec),
     }
 }
 
 /// Renders every line before writing any, so a later failure leaves stdout empty.
-fn print_lines(lines: impl Iterator<Item = Result<String, vai::Error>>) -> Result<(), vai::Error> {
+fn print_lines(lines: impl Iterator<Item = Result<String, Error>>) -> Result<(), Error> {
     let lines = lines.collect::<Result<Vec<_>, _>>()?;
     for line in lines {
         println!("{line}");

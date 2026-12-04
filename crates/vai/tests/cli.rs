@@ -244,6 +244,30 @@ fn an_unquotable_value_prints_nothing() {
 }
 
 #[test]
+fn an_unquotable_value_runs_and_prints_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("params.json");
+    fs::write(&config, r#"{"text":{"zz":"ok","aa":"a\u0000b"}}"#).unwrap();
+    let config = config.to_str().unwrap();
+
+    for flags in [
+        &["--exec", "-n"][..],
+        &["--exec"],
+        &["--exec", "--keep-going"],
+        &["--exec", "-j", "2"],
+    ] {
+        let mut args = vec![config];
+        args.extend_from_slice(flags);
+        args.extend(["--", "echo", "%{file:text/*}"]);
+        let output = vai(&args);
+
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!stderr.contains("echo"), "{flags:?}: {stderr}");
+        assert_failure(output, 1, "shell syntax");
+    }
+}
+
+#[test]
 fn conflicting_modes_are_usage_errors() {
     let (_directory, config) = fixture("");
 
@@ -829,6 +853,62 @@ fn jobs_keep_each_stream_on_its_own_stream() {
     assert!(err.contains(&"[a] err-a".to_owned()), "{err:?}");
     assert!(err.contains(&"[b] err-b".to_owned()), "{err:?}");
     assert!(!err.iter().any(|l| l.contains("out-")), "{err:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_label_a_matrix_with_its_axes_joined_by_commas() {
+    let (directory, config) = fixture("[a]\nx = \"1\"\ny = \"2\"\n\n[b]\np = \"3\"\nq = \"4\"\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "-j",
+            "1",
+            "-s",
+            "matrix",
+            "--",
+            "echo",
+            "%{file:a/*}",
+            "%{file:b/*}",
+        ],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        lines(&output.stdout),
+        ["[x,p] 1 3", "[x,q] 1 4", "[y,p] 2 3", "[y,q] 2 4"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_label_an_inline_list_by_its_value() {
+    let (directory, config) = fixture("[t]\nlinux = \"l\"\nmac = \"m\"\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "-j",
+            "1",
+            "-s",
+            "loop",
+            "--",
+            "echo",
+            "%{fast,slow}",
+            "%{file:t/*}",
+        ],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        lines(&output.stdout),
+        ["[fast,linux] fast l", "[slow,mac] slow m"]
+    );
 }
 
 #[cfg(unix)]

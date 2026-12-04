@@ -21,9 +21,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-features --all-targets -- -D warnings
       - run: cargo test --workspace --all-features
+      - run: cargo test -p vai-template --no-default-features
       - run: cargo build --workspace --all-features
-      # --lib avoids a target/doc collision between a lib and a bin with the same name.
-      - run: cargo doc --workspace --no-deps --lib --all-features
+      - run: cargo doc --workspace --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
 

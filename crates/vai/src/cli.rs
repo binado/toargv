@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
 
+use vai_exec::{Cancel, Capture, Options};
+
 /// Parsed `vai` command-line arguments.
 #[derive(Debug, Parser)]
 #[command(
@@ -79,7 +81,7 @@ pub enum Strategy {
     Matrix,
 }
 
-impl From<Strategy> for vai::Strategy {
+impl From<Strategy> for vai_template::Strategy {
     fn from(strategy: Strategy) -> Self {
         match strategy {
             Strategy::Loop => Self::Loop,
@@ -100,20 +102,16 @@ pub enum Mode {
     /// Render what [`Mode::Exec`] would execute as shell syntax.
     DryRun,
     /// Execute each command.
-    Exec(ExecOptions),
+    Exec(Exec),
 }
 
 /// How [`Mode::Exec`] runs the commands.
-#[derive(Clone, Debug, Default)]
-pub struct ExecOptions {
-    /// Run every command even after one fails.
-    pub keep_going: bool,
-    /// Run this many commands at once, with prefixed output.
-    pub jobs: Option<NonZeroUsize>,
+#[derive(Debug)]
+pub struct Exec {
+    /// What the runner does.
+    pub options: Options,
     /// Show spinners instead of streaming the output.
     pub progress: bool,
-    /// Directory that holds the per-run log directories; no logs without it.
-    pub log_dir: Option<PathBuf>,
 }
 
 impl Cli {
@@ -124,16 +122,34 @@ impl Cli {
         } else if self.dry_run {
             Mode::DryRun
         } else if self.exec {
-            Mode::Exec(ExecOptions {
-                keep_going: self.keep_going,
-                jobs: self.jobs,
-                progress: self.progress,
-                log_dir: self.log_dir.clone(),
-            })
+            Mode::Exec(self.exec_options())
         } else if self.json {
             Mode::Json
         } else {
             Mode::Print
+        }
+    }
+
+    fn exec_options(&self) -> Exec {
+        let mode = match self.jobs {
+            None => vai_exec::Mode::Sequential,
+            Some(workers) => vai_exec::Mode::Parallel {
+                workers,
+                capture: if self.progress {
+                    Capture::Log
+                } else {
+                    Capture::Lines
+                },
+                log_dir: self.log_dir.clone(),
+                cancel: Cancel::new(),
+            },
+        };
+        Exec {
+            options: Options {
+                keep_going: self.keep_going,
+                mode,
+            },
+            progress: self.progress,
         }
     }
 }
