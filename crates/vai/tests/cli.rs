@@ -5,37 +5,70 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
+/// One argv array: the program, then its arguments.
+type Argv = Vec<String>;
+
+fn argv(words: &[&str]) -> Argv {
+    words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+/// `sh -c script` with `args` as `$0`, `$1`, ….
+fn sh(script: &str, args: &[&str]) -> Argv {
+    let mut words = argv(&["sh", "-c", script]);
+    words.extend(args.iter().map(|arg| (*arg).to_owned()));
+    words
+}
+
+/// The commands as JSON Lines, the way a producer such as `axes --json` writes them.
+fn jsonl(commands: &[Argv]) -> String {
+    commands
+        .iter()
+        .map(|command| serde_json::to_string(command).unwrap() + "\n")
+        .collect()
+}
+
 fn command(arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_vai"));
-    command.args(arguments);
+    command.args(arguments).env_remove("VAI_LOG_DIR");
     command
 }
 
-fn vai(arguments: &[&str]) -> Output {
-    command(arguments).output().unwrap()
-}
-
-fn vai_stdin(arguments: &[&str], input: &str) -> Output {
-    let mut child = command(arguments)
+fn output(mut command: Command, input: &str) -> Output {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    // vai may exit before reading everything, for example on a usage error.
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
     child.wait_with_output().unwrap()
 }
 
-fn fixture(config: &str) -> (TempDir, String) {
-    let directory = tempfile::tempdir().unwrap();
-    let config_path = directory.path().join("params.toml");
-    fs::write(&config_path, config).unwrap();
-    (directory, config_path.to_string_lossy().into_owned())
+/// Runs vai with `input` on its standard input.
+fn vai(arguments: &[&str], input: &str) -> Output {
+    output(command(arguments), input)
+}
+
+/// Runs vai over `commands` read from standard input.
+fn run(arguments: &[&str], commands: &[Argv]) -> Output {
+    vai(arguments, &jsonl(commands))
+}
+
+/// Runs vai in `directory` over `commands`, without a log directory.
+fn run_in(directory: &Path, arguments: &[&str], commands: &[Argv]) -> Output {
+    let mut command = command(arguments);
+    command.current_dir(directory);
+    output(command, &jsonl(commands))
+}
+
+/// Runs vai in `directory` over `commands`, with logs going to `directory/logs`.
+fn run_logged(directory: &Path, arguments: &[&str], commands: &[Argv]) -> Output {
+    let mut command = command(arguments);
+    command
+        .current_dir(directory)
+        .env("VAI_LOG_DIR", directory.join("logs"));
+    output(command, &jsonl(commands))
 }
 
 #[track_caller]
@@ -51,604 +84,6 @@ fn assert_failure(output: Output, code: i32, message: &str) {
     assert_eq!(output.status.code(), Some(code), "{stderr}");
     assert!(output.stdout.is_empty(), "{stderr}");
     assert!(stderr.contains(message), "{stderr}");
-}
-
-const TARGETS: &str = "\
-[target]
-zz = \"wasm32\"
-aa = \"x86_64\"
-
-[profile]
-aa = \"release\"
-zz = \"dev\"
-";
-
-#[test]
-fn prints_one_line_per_command() {
-    let (_directory, config) = fixture(TARGETS);
-
-    assert_stdout(
-        vai(&[
-            &config,
-            "--",
-            "cargo",
-            "build",
-            "--target",
-            "%{file:target/*}",
-        ]),
-        "cargo build --target wasm32\ncargo build --target x86_64\n",
-    );
-}
-
-#[test]
-fn key_placeholders_print_as_one_quoted_argument() {
-    let (_directory, config) = fixture("[m]\n\"a b\" = \"1\"\nc = \"2\"\n");
-
-    assert_stdout(
-        vai(&[&config, "--", "echo", "%{file:m/*|key}=%{file:m/*}"]),
-        "echo 'a b=1'\necho 'c=2'\n",
-    );
-}
-
-#[test]
-fn prints_a_blank_line_for_an_empty_template() {
-    let (_directory, config) = fixture("name = \"x\"\n");
-
-    assert_stdout(vai(&[&config]), "\n");
-}
-
-#[test]
-fn json_prints_expanded_argv_in_order() {
-    let output = vai_stdin(
-        &[
-            "-",
-            "--json",
-            "--",
-            "%{file:program/*}",
-            "%{file:text}",
-            "",
-            "--json",
-        ],
-        r#"{"program":{"zz":"first","aa":"second"},"text":"a b\n\u0000\""}"#,
-    );
-    assert!(output.status.success(), "{output:?}");
-    let argv: Vec<Vec<String>> = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        argv,
-        [
-            ["first", "a b\n\0\"", "", "--json"],
-            ["second", "a b\n\0\"", "", "--json"],
-        ],
-    );
-}
-
-#[test]
-fn json_prints_one_empty_argv_for_an_empty_template() {
-    let (_directory, config) = fixture("");
-
-    assert_stdout(vai(&[&config, "--json"]), "[[]]\n");
-}
-
-#[test]
-fn quotes_values_and_keeps_argument_boundaries() {
-    let (_directory, config) = fixture("text = \"a b\"\n");
-
-    assert_stdout(
-        vai(&[&config, "--", "echo", "%{file:text}"]),
-        "echo 'a b'\n",
-    );
-}
-
-#[test]
-fn a_later_double_dash_is_a_template_word() {
-    let (_directory, config) = fixture("");
-
-    assert_stdout(
-        vai(&[&config, "--", "echo", "--", "--check"]),
-        "echo -- --check\n",
-    );
-}
-
-#[test]
-fn loop_and_matrix_are_selected_with_the_strategy_flag() {
-    let (_directory, config) = fixture(TARGETS);
-    let words = ["--", "echo", "%{file:target/*}", "%{file:profile/*}"];
-
-    let mut looped = vec![config.as_str(), "-s", "loop"];
-    looped.extend(words);
-    assert_stdout(vai(&looped), "echo wasm32 dev\necho x86_64 release\n");
-
-    let mut crossed = vec![config.as_str(), "-s", "matrix"];
-    crossed.extend(words);
-    assert_stdout(
-        vai(&crossed),
-        "echo wasm32 release\necho wasm32 dev\necho x86_64 release\necho x86_64 dev\n",
-    );
-}
-
-#[test]
-fn check_is_silent_and_still_requires_a_strategy() {
-    let (_directory, config) = fixture(TARGETS);
-
-    assert_stdout(vai(&[&config, "--check"]), "");
-    assert_stdout(
-        vai(&[
-            &config,
-            "--check",
-            "-s",
-            "loop",
-            "--",
-            "echo",
-            "%{file:target/*}",
-            "%{file:profile/*}",
-        ]),
-        "",
-    );
-    assert_failure(
-        vai(&[
-            &config,
-            "--check",
-            "--",
-            "echo",
-            "%{file:target/*}",
-            "%{file:profile/*}",
-        ]),
-        1,
-        "-s loop",
-    );
-}
-
-#[test]
-fn invalid_templates_report_the_argument_and_offset() {
-    let (_directory, config) = fixture("");
-
-    assert_failure(
-        vai(&[&config, "--", "echo", "%{file:a//b}"]),
-        1,
-        "argument 1 at byte 9",
-    );
-}
-
-#[test]
-fn invalid_values_report_the_path() {
-    let (_directory, config) = fixture("[target.zz]\nname = 1\n");
-
-    for arguments in [
-        vec![config.as_str(), "--", "%{file:target/*}"],
-        vec![config.as_str(), "--check", "--", "%{file:target/*}"],
-        vec![config.as_str(), "-j", "1", "--", "%{file:target/*}"],
-        vec![config.as_str(), "--json", "--", "%{file:target/*}"],
-    ] {
-        assert_failure(vai(&arguments), 1, "target/zz");
-    }
-}
-
-#[test]
-fn an_invalid_file_is_reported_before_a_bad_template() {
-    let (_directory, config) = fixture("not toml");
-
-    assert_failure(vai(&[&config, "--", "%{file:"]), 1, "failed to parse");
-}
-
-#[test]
-fn an_unquotable_value_prints_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let config = directory.path().join("params.json");
-    fs::write(&config, r#"{"text":{"zz":"ok","aa":"a\u0000b"}}"#).unwrap();
-
-    assert_failure(
-        vai(&[config.to_str().unwrap(), "--", "echo", "%{file:text/*}"]),
-        1,
-        "shell syntax",
-    );
-}
-
-#[test]
-fn an_unquotable_value_runs_and_prints_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let config = directory.path().join("params.json");
-    fs::write(&config, r#"{"text":{"zz":"ok","aa":"a\u0000b"}}"#).unwrap();
-    let config = config.to_str().unwrap();
-
-    for flags in [
-        &["-n"][..],
-        &["-j", "1"],
-        &["-j", "1", "--keep-going"],
-        &["-j", "2"],
-    ] {
-        let mut args = vec![config];
-        args.extend_from_slice(flags);
-        args.extend(["--", "echo", "%{file:text/*}"]);
-        let output = vai(&args);
-
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(!stderr.contains("echo"), "{flags:?}: {stderr}");
-        assert_failure(output, 1, "shell syntax");
-    }
-}
-
-#[test]
-fn conflicting_modes_are_usage_errors() {
-    let (_directory, config) = fixture("");
-
-    for flags in [
-        &["--check", "-j", "1"][..],
-        &["--check", "-n"],
-        &["--check", "-n", "-j", "1"],
-        &["--json", "--check"],
-        &["--json", "-j", "1"],
-        &["--json", "-n"],
-        &["--json", "-n"],
-        &["--json", "--keep-going"],
-        &["--json", "--jobs", "2"],
-        &["--exec=true"],
-        &["-s", "diagonal"],
-        &["--keep-going"],
-        &["--check", "--keep-going"],
-        &["--check", "-j", "1", "--keep-going"],
-        &["--check", "--jobs", "2"],
-        &["--jobs", "0"],
-        &["--jobs", "x"],
-    ] {
-        let mut arguments = vec![config.as_str()];
-        arguments.extend(flags);
-        assert_eq!(vai(&arguments).status.code(), Some(2), "{flags:?}");
-    }
-}
-
-#[test]
-fn exec_and_dry_run_reject_an_empty_template() {
-    let (_directory, config) = fixture("name = \"x\"\n");
-
-    assert_failure(vai(&[&config, "-j", "1"]), 1, "the template is empty");
-    assert_failure(vai(&[&config, "-n"]), 1, "the template is empty");
-}
-
-#[cfg(unix)]
-#[test]
-fn exec_preserves_argument_boundaries() {
-    let (_directory, config) = fixture("text = \"a;b\"\n");
-
-    assert_stdout(
-        vai(&[
-            &config,
-            "-j",
-            "1",
-            "--",
-            "sh",
-            "-c",
-            r#"printf '<%s>\n' "$@""#,
-            "argv",
-            "--",
-            "%{file:text}",
-            "two words",
-            "$HOME",
-        ]),
-        "<-->\n<a;b>\n<two words>\n<$HOME>\n",
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn exec_propagates_exit_codes_and_signals() {
-    let (_directory, config) = fixture("");
-
-    assert_eq!(
-        vai(&[&config, "-j", "1", "--", "sh", "-c", "exit 7"])
-            .status
-            .code(),
-        Some(7)
-    );
-    assert_eq!(
-        vai(&[&config, "-j", "1", "--", "sh", "-c", "kill -TERM $$"])
-            .status
-            .code(),
-        Some(128 + 15)
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn exec_stops_at_the_first_nonzero_status() {
-    let directory = tempfile::tempdir().unwrap();
-    let first = directory.path().join("first");
-    let second = directory.path().join("second");
-    let config = directory.path().join("params.toml");
-    fs::write(
-        &config,
-        format!(
-            "script = [\n  \"touch {}; exit 2\",\n  \"touch {}\",\n]\n",
-            first.display(),
-            second.display()
-        ),
-    )
-    .unwrap();
-
-    let output = vai(&[
-        config.to_str().unwrap(),
-        "-j",
-        "1",
-        "--",
-        "sh",
-        "-c",
-        "%{file:script/*}",
-    ]);
-
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(first.exists());
-    assert!(!second.exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn keep_going_runs_every_command_and_exits_with_the_first_failure() {
-    let directory = tempfile::tempdir().unwrap();
-    let markers: Vec<_> = ["a", "b", "c"]
-        .iter()
-        .map(|name| directory.path().join(name))
-        .collect();
-    let config = directory.path().join("params.toml");
-    fs::write(
-        &config,
-        format!(
-            "script = [\n  \"touch {}; exit 0\",\n  \"touch {}; exit 3\",\n  \"touch {}; exit 5\",\n]\n",
-            markers[0].display(),
-            markers[1].display(),
-            markers[2].display()
-        ),
-    )
-    .unwrap();
-
-    let output = vai(&[
-        config.to_str().unwrap(),
-        "-j",
-        "1",
-        "--keep-going",
-        "--",
-        "sh",
-        "-c",
-        "%{file:script/*}",
-    ]);
-
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
-    for marker in &markers {
-        assert!(marker.exists(), "{}", marker.display());
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn keep_going_continues_after_a_command_that_cannot_be_spawned() {
-    let directory = tempfile::tempdir().unwrap();
-    let marker = directory.path().join("ran");
-    let config = directory.path().join("params.toml");
-    fs::write(
-        &config,
-        format!(
-            "program = [\"/nonexistent/vai-test-program\", \"touch\"]\narg = \"{}\"\n",
-            marker.display()
-        ),
-    )
-    .unwrap();
-
-    let output = vai(&[
-        config.to_str().unwrap(),
-        "-j",
-        "1",
-        "--keep-going",
-        "--",
-        "%{file:program/*}",
-        "%{file:arg}",
-    ]);
-
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(marker.exists());
-}
-
-#[test]
-fn exec_reports_a_missing_program() {
-    let (_directory, config) = fixture("");
-
-    assert_failure(
-        vai(&[&config, "-j", "1", "--", "vai-no-such-program"]),
-        1,
-        "failed to execute `vai-no-such-program`",
-    );
-}
-
-#[test]
-fn dry_run_prints_the_exec_commands() {
-    let (_directory, config) = fixture(TARGETS);
-    let words = ["--", "echo", "%{file:target/*}"];
-
-    let mut printed = vec![config.as_str()];
-    printed.extend(words);
-    let mut dry_run = vec![config.as_str(), "-n"];
-    dry_run.extend(words);
-
-    let printed = vai(&printed);
-    let dry_run = vai(&dry_run);
-    assert!(printed.status.success());
-    assert_eq!(printed.stdout, dry_run.stdout);
-    assert_eq!(
-        String::from_utf8(dry_run.stdout).unwrap(),
-        "echo wasm32\necho x86_64\n"
-    );
-}
-
-#[test]
-fn reads_standard_input_by_content() {
-    assert_stdout(
-        vai_stdin(&["-", "--", "echo", "%{file:name}"], "name = \"a b\"\n"),
-        "echo 'a b'\n",
-    );
-    assert_stdout(
-        vai_stdin(&["-", "--", "echo", "%{file:*}"], r#"{"zz":1,"aa":2}"#),
-        "echo 1\necho 2\n",
-    );
-    assert_stdout(
-        vai_stdin(&["-", "--", "echo", "%{file:a/*}"], "[a]\nzz = 1\naa = 2\n"),
-        "echo 1\necho 2\n",
-    );
-    assert_failure(
-        vai_stdin(&["-", "--", "echo", "%{file:*}"], "[1, 2,"),
-        1,
-        "failed to parse JSON configuration `-`",
-    );
-}
-
-#[test]
-fn reads_an_extensionless_path_by_content() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("params");
-    fs::write(&path, "name = \"a b\"\n").unwrap();
-    let path = path.to_str().unwrap();
-
-    assert_stdout(vai(&[path, "--", "echo", "%{file:name}"]), "echo 'a b'\n");
-}
-
-#[test]
-fn format_is_not_an_option() {
-    let (_directory, config) = fixture("name = \"x\"\n");
-
-    assert_eq!(vai(&[&config, "--format", "toml"]).status.code(), Some(2));
-}
-
-#[test]
-fn config_is_optional() {
-    assert_stdout(vai(&[]), "\n");
-    assert_failure(vai(&["-j", "1"]), 1, "no command to run");
-    assert_failure(
-        vai(&["--", "echo", "%{file:x}"]),
-        1,
-        "`%{file:x}` selects from the file, but no file was given",
-    );
-    assert_stdout(
-        vai(&["--", "cargo", "%{fmt,clippy}"]),
-        "cargo fmt\ncargo clippy\n",
-    );
-}
-
-#[test]
-fn inline_lists_and_the_file_combine() {
-    let (_directory, config) = fixture("[t]\nlinux = \"l\"\nmac = \"m\"\n");
-
-    assert_stdout(
-        vai(&[
-            &config,
-            "-s",
-            "loop",
-            "--",
-            "echo",
-            "%{fast,slow}",
-            "%{file:t/*}",
-        ]),
-        "echo fast l\necho slow m\n",
-    );
-    assert_failure(
-        vai(&[&config, "--", "echo", "%{t/*}"]),
-        1,
-        "start the placeholder with `file:`",
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn exec_does_not_consume_the_config() {
-    let (_directory, config) = fixture("");
-
-    assert_stdout(vai(&["-j", "1", &config, "--", "echo", "ok"]), "ok\n");
-}
-
-#[cfg(unix)]
-#[test]
-fn nothing_runs_when_a_later_placeholder_fails_to_expand() {
-    let directory = tempfile::tempdir().unwrap();
-    let marker = directory.path().join("ran");
-    let config = directory.path().join("params.toml");
-    fs::write(&config, "script = [\"a\", \"b\"]\n").unwrap();
-    let touch = format!("touch {}", marker.display());
-
-    assert_failure(
-        vai(&[
-            config.to_str().unwrap(),
-            "-j",
-            "1",
-            "--",
-            "sh",
-            "-c",
-            &touch,
-            "%{file:script/*}",
-            "%{file:missing}",
-        ]),
-        1,
-        "no match",
-    );
-    assert!(!marker.exists());
-}
-
-#[test]
-fn a_strategy_applies_to_exec_and_dry_run() {
-    let (_directory, config) = fixture(
-        "[target]\nzz = \"wasm\"\naa = \"gnu\"\n[profile]\naa = \"release\"\nzz = \"dev\"\n",
-    );
-    let words = ["--", "echo", "%{file:target/*}", "%{file:profile/*}"];
-
-    for (flags, expected) in [
-        (
-            &["-s", "loop", "-n"][..],
-            "echo wasm dev\necho gnu release\n",
-        ),
-        (
-            &["-s", "matrix", "-n"][..],
-            "echo wasm release\necho wasm dev\necho gnu release\necho gnu dev\n",
-        ),
-    ] {
-        let mut arguments = vec![config.as_str()];
-        arguments.extend(flags);
-        arguments.extend(words);
-        assert_stdout(vai(&arguments), expected);
-    }
-}
-
-#[test]
-fn an_escaped_dot_names_a_key_that_contains_one() {
-    let directory = tempfile::tempdir().unwrap();
-    let config = directory.path().join("params.json");
-    fs::write(&config, r#"{"a.b":{"c":"hit"},"a":{"b":"miss"}}"#).unwrap();
-
-    assert_stdout(
-        vai(&[config.to_str().unwrap(), "--", "echo", r"%{file:a.b/c}"]),
-        "echo hit\n",
-    );
-}
-
-#[test]
-fn json_arguments_pass_through_without_escaping() {
-    let (_directory, config) = fixture("");
-
-    assert_stdout(
-        vai(&[&config, "--", "echo", r#"{"a":1}"#]),
-        "echo '{\"a\":1}'\n",
-    );
-}
-
-/// Runs vai in `directory` with no log directory configured.
-fn vai_in(directory: &Path, arguments: &[&str]) -> Output {
-    command(arguments)
-        .current_dir(directory)
-        .env_remove("VAI_LOG_DIR")
-        .output()
-        .unwrap()
-}
-
-/// Runs vai in `directory` with logs going to `directory/logs`.
-fn vai_logged(directory: &Path, arguments: &[&str]) -> Output {
-    command(arguments)
-        .current_dir(directory)
-        .env("VAI_LOG_DIR", directory.join("logs"))
-        .output()
-        .unwrap()
 }
 
 fn lines(bytes: &[u8]) -> Vec<String> {
@@ -668,23 +103,307 @@ fn run_dirs(directory: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+/// Two commands, `echo` of each name.
+fn echoes(names: &[&str]) -> Vec<Argv> {
+    names.iter().map(|name| argv(&["echo", name])).collect()
+}
+
+// Input
+
+#[test]
+fn reads_commands_from_standard_input() {
+    assert_stdout(run(&[], &echoes(&["a", "b"])), "a\nb\n");
+}
+
+#[test]
+fn a_dash_reads_standard_input() {
+    assert_stdout(run(&["-"], &echoes(&["a", "b"])), "a\nb\n");
+}
+
+#[test]
+fn reads_commands_from_a_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("commands.jsonl");
+    fs::write(&path, jsonl(&echoes(&["a", "b"]))).unwrap();
+
+    // Standard input is ignored when a file is given.
+    let output = vai(&[path.to_str().unwrap()], &jsonl(&echoes(&["stdin"])));
+
+    assert_stdout(output, "a\nb\n");
+}
+
+#[test]
+fn a_missing_file_is_an_error() {
+    assert_failure(
+        vai(&["/nonexistent/vai-commands.jsonl"], ""),
+        1,
+        "failed to read `/nonexistent/vai-commands.jsonl`",
+    );
+}
+
+#[test]
+fn empty_input_runs_nothing() {
+    assert_stdout(vai(&[], ""), "");
+}
+
+#[test]
+fn blank_lines_are_skipped_but_counted() {
+    let input = "\n[\"echo\",\"a\"]\n   \n\t\r\n[\"echo\",\"b\"]\n\n[\"echo\",1]\n";
+
+    assert_failure(vai(&[], input), 1, "line 7:");
+    assert_stdout(
+        vai(&[], "\n[\"echo\",\"a\"]\n   \n\r\n[\"echo\",\"b\"]"),
+        "a\nb\n",
+    );
+}
+
+#[test]
+fn crlf_line_endings_are_accepted() {
+    assert_stdout(
+        vai(&[], "[\"echo\",\"a\"]\r\n[\"echo\",\"b\"]\r\n"),
+        "a\nb\n",
+    );
+}
+
+#[test]
+fn a_line_without_a_program_is_an_error_and_nothing_runs() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = format!("{}[]\n", jsonl(&[argv(&["touch", "ran"])]));
+
+    let mut command = command(&[]);
+    command.current_dir(directory.path());
+    assert_failure(
+        output(command, &input),
+        1,
+        "line 2: no program: the array is empty",
+    );
+    assert!(!directory.path().join("ran").exists());
+}
+
+#[test]
+fn malformed_json_names_the_line_and_nothing_runs() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = format!("{}[\"echo\", \"a\"\n", jsonl(&[argv(&["touch", "ran"])]));
+
+    let mut command = command(&[]);
+    command.current_dir(directory.path());
+    assert_failure(
+        output(command, &input),
+        1,
+        "line 2: not a JSON array of strings: EOF while parsing a list",
+    );
+    assert!(!directory.path().join("ran").exists());
+}
+
+#[test]
+fn a_non_string_element_names_the_line_and_column() {
+    assert_failure(
+        vai(&[], "[\"echo\",\"a\"]\n[\"echo\", 1]\n"),
+        1,
+        "line 2: not a JSON array of strings: invalid type: integer `1`, expected a string at column 10",
+    );
+}
+
+#[test]
+fn every_line_must_be_an_array_of_strings() {
+    for line in [
+        r#"{"program":"echo"}"#,
+        r#""echo a""#,
+        r#"["echo",null]"#,
+        r#"["echo",["a"]]"#,
+        r#"["echo"]["a"]"#,
+        "echo a",
+    ] {
+        assert_failure(vai(&[], line), 1, "line 1: not a JSON array of strings");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_newline_in_an_argument_stays_one_argument() {
+    // `printf` writes the JSON escape `\n`, which vai decodes into a newline.
+    let script = format!(
+        r#"printf '%s\n' '["sh","-c","printf \"<%s>\" \"$0\"","a\nb"]' | '{}'"#,
+        env!("CARGO_BIN_EXE_vai")
+    );
+
+    let output = Command::new("sh")
+        .args(["-c", &script])
+        .env_remove("VAI_LOG_DIR")
+        .output()
+        .unwrap();
+
+    // vai ends the command's unterminated last line.
+    assert_stdout(output, "<a\nb>\n");
+}
+
+#[test]
+fn an_unquotable_argument_runs_and_prints_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = "[\"touch\",\"ran\"]\n[\"echo\",\"a\\u0000b\"]\n";
+
+    for flags in [&[][..], &["--keep-going"], &["-j", "2"]] {
+        let mut command = command(flags);
+        command.current_dir(directory.path());
+        let output = output(command, input);
+
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!stderr.contains("touch"), "{flags:?}: {stderr}");
+        assert_failure(
+            output,
+            1,
+            "line 2: argument cannot be represented in shell syntax",
+        );
+        assert!(!directory.path().join("ran").exists());
+    }
+}
+
+#[test]
+fn removed_and_invalid_options_are_usage_errors() {
+    for flags in [
+        &["--json"][..],
+        &["--check"],
+        &["-n"],
+        &["--dry-run"],
+        &["-s", "loop"],
+        &["--strategy", "matrix"],
+        &["--exec=true"],
+        &["--", "echo", "hi"],
+        &["a.jsonl", "b.jsonl"],
+        &["--jobs", "0"],
+        &["--jobs", "x"],
+    ] {
+        assert_eq!(vai(flags, "").status.code(), Some(2), "{flags:?}");
+    }
+}
+
+// Running
+
+#[cfg(unix)]
+#[test]
+fn arguments_are_passed_without_a_shell() {
+    assert_stdout(
+        run(
+            &[],
+            &[sh(
+                r#"printf '<%s>\n' "$@""#,
+                &["argv", "--", "a;b", "two words", "$HOME", "*"],
+            )],
+        ),
+        "<-->\n<a;b>\n<two words>\n<$HOME>\n<*>\n",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn commands_run_one_at_a_time_in_order_by_default() {
+    assert_stdout(
+        run(
+            &[],
+            &[sh("sleep 0.3; echo slow", &[]), argv(&["echo", "fast"])],
+        ),
+        "slow\nfast\n",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn standard_input_of_the_commands_is_closed() {
+    // `cat` would otherwise read the rest of vai's own input.
+    assert_stdout(
+        run(&[], &[argv(&["cat"]), argv(&["echo", "after"])]),
+        "after\n",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn exit_codes_and_signals_propagate() {
+    assert_eq!(run(&[], &[sh("exit 7", &[])]).status.code(), Some(7));
+    assert_eq!(
+        run(&[], &[sh("kill -TERM $$", &[])]).status.code(),
+        Some(128 + 15)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn stops_at_the_first_nonzero_status() {
+    let directory = tempfile::tempdir().unwrap();
+
+    let output = run_in(
+        directory.path(),
+        &[],
+        &[sh("touch first; exit 2", &[]), sh("touch second", &[])],
+    );
+
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(directory.path().join("first").exists());
+    assert!(!directory.path().join("second").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn keep_going_runs_every_command_and_exits_with_the_first_failure() {
+    for jobs in ["1", "2"] {
+        let directory = tempfile::tempdir().unwrap();
+
+        let output = run_in(
+            directory.path(),
+            &["-j", jobs, "--keep-going"],
+            &[
+                sh("touch a; exit 3", &[]),
+                sh("sleep 0.3; touch b; exit 5", &[]),
+                sh("sleep 0.3; touch c", &[]),
+            ],
+        );
+
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        for marker in ["a", "b", "c"] {
+            assert!(directory.path().join(marker).exists(), "{marker}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn keep_going_continues_after_a_command_that_cannot_be_spawned() {
+    let directory = tempfile::tempdir().unwrap();
+
+    let output = run_in(
+        directory.path(),
+        &["--keep-going"],
+        &[
+            argv(&["/nonexistent/vai-test-program"]),
+            argv(&["touch", "ran"]),
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(directory.path().join("ran").exists());
+}
+
+#[test]
+fn a_missing_program_is_reported() {
+    for jobs in ["1", "2"] {
+        assert_failure(
+            run(&["-j", jobs], &[argv(&["vai-no-such-program"])]),
+            1,
+            "failed to execute `vai-no-such-program`",
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn jobs_runs_every_command_and_writes_one_log_each() {
-    let (directory, config) = fixture(TARGETS);
+    let directory = tempfile::tempdir().unwrap();
+    let script = "echo out $0; echo err $0 >&2";
 
-    let output = vai_logged(
+    let output = run_logged(
         directory.path(),
-        &[
-            &config,
-            "--jobs",
-            "2",
-            "--",
-            "sh",
-            "-c",
-            "echo out $0; echo err $0 >&2",
-            "%{file:target/*}",
-        ],
+        &["--jobs", "2"],
+        &[sh(script, &["wasm32"]), sh(script, &["x86_64"])],
     );
 
     assert!(output.status.success(), "{output:?}");
@@ -724,23 +443,14 @@ fn jobs_runs_every_command_and_writes_one_log_each() {
 
 #[cfg(unix)]
 #[test]
-fn jobs_log_dir_flag_beats_the_environment_variable() {
-    let (directory, config) = fixture("");
+fn log_dir_flag_beats_the_environment_variable() {
+    let directory = tempfile::tempdir().unwrap();
     let flag = directory.path().join("from-flag");
     let env = directory.path().join("from-env");
 
-    let output = command(&[
-        &config,
-        "-j",
-        "2",
-        "--log-dir",
-        flag.to_str().unwrap(),
-        "--",
-        "true",
-    ])
-    .env("VAI_LOG_DIR", &env)
-    .output()
-    .unwrap();
+    let mut command = command(&["-j", "2", "--log-dir", flag.to_str().unwrap()]);
+    command.env("VAI_LOG_DIR", &env);
+    let output = output(command, &jsonl(&[argv(&["true"])]));
 
     assert!(output.status.success(), "{output:?}");
     assert_eq!(fs::read_dir(&flag).unwrap().count(), 1);
@@ -749,34 +459,50 @@ fn jobs_log_dir_flag_beats_the_environment_variable() {
 
 #[cfg(unix)]
 #[test]
-fn jobs_log_dir_environment_variable_sets_the_location() {
-    let (directory, config) = fixture("");
-    let env = directory.path().join("from-env");
+fn one_job_writes_logs_from_the_flag_or_the_environment() {
+    let directory = tempfile::tempdir().unwrap();
+    let flag = directory.path().join("from-flag");
+    let commands = [argv(&["echo", "hi"])];
 
-    let output = command(&[&config, "-j", "2", "--", "true"])
-        .env("VAI_LOG_DIR", &env)
-        .output()
-        .unwrap();
+    let from_flag = run(&["--log-dir", flag.to_str().unwrap()], &commands);
+    let from_env = run_logged(directory.path(), &[], &commands);
 
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(fs::read_dir(&env).unwrap().count(), 1);
+    for (output, logs) in [(from_flag, flag), (from_env, directory.path().join("logs"))] {
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with("logs: "), "{stderr}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), "hi\n");
+        let [run] = &fs::read_dir(&logs).unwrap().collect::<Vec<_>>()[..] else {
+            panic!("expected one run directory in {}", logs.display());
+        };
+        let log = run.as_ref().unwrap().path().join("1.log");
+        assert_eq!(fs::read_to_string(log).unwrap(), "$ echo hi\nhi\n");
+    }
+}
+
+#[test]
+fn empty_input_creates_no_log_directory() {
+    let directory = tempfile::tempdir().unwrap();
+
+    let output = run_logged(directory.path(), &["--progress"], &[]);
+
+    assert_stdout(output, "");
+    assert!(!directory.path().join("logs").exists());
 }
 
 #[cfg(unix)]
 #[test]
-fn jobs_without_a_log_dir_streams_output_and_writes_nothing() {
-    let (directory, config) = fixture("[name]\na = \"a\"\nb = \"b\"\n");
+fn without_a_log_dir_output_is_streamed_and_nothing_is_written() {
+    let directory = tempfile::tempdir().unwrap();
     let home = directory.path().join("home");
     fs::create_dir(&home).unwrap();
 
-    let output = command(&[&config, "-j", "2", "--", "echo", "hi %{file:name/*}"])
-        .env_remove("VAI_LOG_DIR")
+    let mut command = command(&["-j", "2"]);
+    command
         .env("XDG_STATE_HOME", &home)
         .env("XDG_DATA_HOME", &home)
         .env("HOME", &home)
-        .current_dir(directory.path())
-        .output()
-        .unwrap();
+        .current_dir(directory.path());
+    let output = output(command, &jsonl(&echoes(&["hi a", "hi b"])));
 
     assert!(output.status.success(), "{output:?}");
     let mut printed = lines(&output.stdout);
@@ -790,21 +516,9 @@ fn jobs_without_a_log_dir_streams_output_and_writes_nothing() {
 #[cfg(unix)]
 #[test]
 fn jobs_keep_each_stream_on_its_own_stream() {
-    let (directory, config) = fixture("[name]\na = \"a\"\nb = \"b\"\n");
+    let script = "echo out-$0; echo err-$0 >&2";
 
-    let output = vai_in(
-        directory.path(),
-        &[
-            &config,
-            "-j",
-            "2",
-            "--",
-            "sh",
-            "-c",
-            "echo out-$0; echo err-$0 >&2",
-            "%{file:name/*}",
-        ],
-    );
+    let output = run(&["-j", "2"], &[sh(script, &["a"]), sh(script, &["b"])]);
 
     let mut out = lines(&output.stdout);
     out.sort_unstable();
@@ -818,21 +532,13 @@ fn jobs_keep_each_stream_on_its_own_stream() {
 #[cfg(unix)]
 #[test]
 fn jobs_never_split_a_line_across_commands() {
-    let (directory, config) = fixture("[n]\n1 = \"1\"\n2 = \"2\"\n3 = \"3\"\n4 = \"4\"\n");
+    let script = "i=0; while [ $i -lt 200 ]; do printf '%0500d\\n' $0; i=$((i+1)); done";
+    let commands: Vec<_> = ["1", "2", "3", "4"]
+        .iter()
+        .map(|n| sh(script, &[n]))
+        .collect();
 
-    let output = vai_in(
-        directory.path(),
-        &[
-            &config,
-            "-j",
-            "4",
-            "--",
-            "sh",
-            "-c",
-            "i=0; while [ $i -lt 200 ]; do printf '%0500d\\n' $0; i=$((i+1)); done",
-            "%{file:n/*}",
-        ],
-    );
+    let output = run(&["-j", "4"], &commands);
 
     assert!(output.status.success(), "{output:?}");
     let out = lines(&output.stdout);
@@ -847,21 +553,9 @@ fn jobs_never_split_a_line_across_commands() {
 #[cfg(unix)]
 #[test]
 fn jobs_group_each_commands_output_until_it_finishes() {
-    let (directory, config) = fixture("[n]\na = \"a\"\nb = \"b\"\n");
+    let script = "for i in 1 2 3; do echo $0-$i; sleep 0.1; done; echo $0-err >&2";
 
-    let output = vai_in(
-        directory.path(),
-        &[
-            &config,
-            "-j",
-            "2",
-            "--",
-            "sh",
-            "-c",
-            "for i in 1 2 3; do echo $0-$i; sleep 0.1; done; echo $0-err >&2",
-            "%{file:n/*}",
-        ],
-    );
+    let output = run(&["-j", "2"], &[sh(script, &["a"]), sh(script, &["b"])]);
 
     assert!(output.status.success(), "{output:?}");
     let out = lines(&output.stdout);
@@ -878,21 +572,9 @@ fn jobs_group_each_commands_output_until_it_finishes() {
 #[cfg(unix)]
 #[test]
 fn jobs_hold_large_output_whole_and_contiguous() {
-    let (directory, config) = fixture("[n]\na = \"a\"\nb = \"b\"\n");
+    let script = "head -c 5000000 /dev/zero | tr '\\0' $0 | fold -w 99";
 
-    let output = vai_in(
-        directory.path(),
-        &[
-            &config,
-            "-j",
-            "2",
-            "--",
-            "sh",
-            "-c",
-            "head -c 5000000 /dev/zero | tr '\\0' $0 | fold -w 99",
-            "%{file:n/*}",
-        ],
-    );
+    let output = run(&["-j", "2"], &[sh(script, &["a"]), sh(script, &["b"])]);
 
     assert!(output.status.success(), "{output:?}");
     let out = lines(&output.stdout);
@@ -908,84 +590,27 @@ fn jobs_hold_large_output_whole_and_contiguous() {
     assert_ne!(first[0], second[0]);
 }
 
-#[test]
-fn log_dir_is_ignored_without_jobs() {
-    let (_directory, config) = fixture("");
-
-    let output = command(&[&config, "--", "echo", "hi"])
-        .env("VAI_LOG_DIR", "/nonexistent/vai")
-        .output()
-        .unwrap();
-
-    assert_stdout(output, "echo hi\n");
-}
-
-#[test]
-fn log_dir_flag_without_jobs_is_a_usage_error() {
-    let (directory, config) = fixture("");
-    let logs = directory.path().join("logs");
-    let logs = logs.to_str().unwrap();
-
-    for flags in [&[][..], &["-n"]] {
-        let mut arguments = vec![config.as_str(), "--log-dir", logs];
-        arguments.extend(flags);
-        arguments.extend(["--", "true"]);
-        assert_eq!(vai(&arguments).status.code(), Some(2), "{flags:?}");
-    }
-    assert!(!directory.path().join("logs").exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn one_job_writes_logs_from_the_flag_or_the_environment() {
-    let (directory, config) = fixture("");
-    let flag = directory.path().join("from-flag");
-
-    let from_flag = vai(&[
-        &config,
-        "-j",
-        "1",
-        "--log-dir",
-        flag.to_str().unwrap(),
-        "--",
-        "echo",
-        "hi",
-    ]);
-    let from_env = vai_logged(directory.path(), &[&config, "-j", "1", "--", "echo", "hi"]);
-
-    for (output, logs) in [(from_flag, flag), (from_env, directory.path().join("logs"))] {
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.starts_with("logs: "), "{stderr}");
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), "hi\n");
-        let [run] = &fs::read_dir(&logs).unwrap().collect::<Vec<_>>()[..] else {
-            panic!("expected one run directory in {}", logs.display());
-        };
-        let log = run.as_ref().unwrap().path().join("1.log");
-        assert_eq!(fs::read_to_string(log).unwrap(), "$ echo hi\nhi\n");
-    }
-}
-
 #[cfg(unix)]
 #[test]
 fn jobs_write_each_commands_stdout_then_its_stderr() {
-    let (directory, config) = fixture("[n]\na = \"a\"\nb = \"b\"\n");
+    let directory = tempfile::tempdir().unwrap();
     let combined = directory.path().join("combined");
     let file = fs::File::create(&combined).unwrap();
+    let script = "echo $0-err >&2; echo $0-out1; sleep 0.1; echo $0-out2";
 
-    let status = command(&[
-        &config,
-        "-j",
-        "2",
-        "--",
-        "sh",
-        "-c",
-        "echo $0-err >&2; echo $0-out1; sleep 0.1; echo $0-out2",
-        "%{file:n/*}",
-    ])
-    .stdout(file.try_clone().unwrap())
-    .stderr(file)
-    .status()
-    .unwrap();
+    let mut command = command(&["-j", "2"]);
+    command
+        .stdin(Stdio::piped())
+        .stdout(file.try_clone().unwrap())
+        .stderr(file);
+    let mut child = command.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(jsonl(&[sh(script, &["a"]), sh(script, &["b"])]).as_bytes())
+        .unwrap();
+    let status = child.wait().unwrap();
 
     assert!(status.success());
     let text = fs::read_to_string(combined).unwrap();
@@ -999,9 +624,10 @@ fn jobs_write_each_commands_stdout_then_its_stderr() {
 #[cfg(unix)]
 #[test]
 fn jobs_write_commands_in_the_order_they_finish() {
-    let (_directory, config) = fixture("script = [\"sleep 0.5; echo slow\", \"echo fast\"]\n");
-
-    let output = vai(&[&config, "-j", "2", "--", "sh", "-c", "%{file:script/*}"]);
+    let output = run(
+        &["-j", "2"],
+        &[sh("sleep 0.5; echo slow", &[]), sh("echo fast", &[])],
+    );
 
     assert_stdout(output, "fast\nslow\n");
 }
@@ -1009,21 +635,15 @@ fn jobs_write_commands_in_the_order_they_finish() {
 #[cfg(unix)]
 #[test]
 fn jobs_write_output_as_it_arrives_and_warn_once_without_temporary_files() {
-    let (directory, config) = fixture(TARGETS);
+    let directory = tempfile::tempdir().unwrap();
+    let script = "echo out $0; echo err $0 >&2";
 
-    let output = command(&[
-        &config,
-        "-j",
-        "2",
-        "--",
-        "sh",
-        "-c",
-        "echo out $0; echo err $0 >&2",
-        "%{file:target/*}",
-    ])
-    .env("TMPDIR", directory.path().join("missing"))
-    .output()
-    .unwrap();
+    let mut command = command(&["-j", "2"]);
+    command.env("TMPDIR", directory.path().join("missing"));
+    let output = output(
+        command,
+        &jsonl(&[sh(script, &["wasm32"]), sh(script, &["x86_64"])]),
+    );
 
     assert!(output.status.success(), "{output:?}");
     let mut out = lines(&output.stdout);
@@ -1042,10 +662,13 @@ fn jobs_write_output_as_it_arrives_and_warn_once_without_temporary_files() {
 #[cfg(unix)]
 #[test]
 fn a_missing_final_newline_does_not_join_two_commands() {
-    let (_directory, config) =
-        fixture("script = [\"printf a; printf x >&2\", \"printf b; printf y >&2\"]\n");
-
-    let output = vai(&[&config, "-j", "1", "--", "sh", "-c", "%{file:script/*}"]);
+    let output = run(
+        &[],
+        &[
+            sh("printf a; printf x >&2", &[]),
+            sh("printf b; printf y >&2", &[]),
+        ],
+    );
 
     assert_eq!(String::from_utf8(output.stderr.clone()).unwrap(), "x\ny\n");
     assert_stdout(output, "a\nb\n");
@@ -1053,30 +676,19 @@ fn a_missing_final_newline_does_not_join_two_commands() {
 
 #[cfg(unix)]
 #[test]
-fn jobs_stops_starting_commands_after_a_failure() {
-    let (directory, config) = fixture("script = [\"touch first; exit 4\", \"touch second\"]\n");
-
-    let output = vai_in(
-        directory.path(),
-        &[&config, "--jobs", "1", "--", "sh", "-c", "%{file:script/*}"],
-    );
-
-    assert_eq!(output.status.code(), Some(4), "{output:?}");
-    assert!(directory.path().join("first").exists());
-    assert!(!directory.path().join("second").exists());
-}
-
-#[cfg(unix)]
-#[test]
 fn jobs_stop_when_a_failed_command_exits_while_its_output_is_still_open() {
     // The first command exits at once, but a background sleep keeps its
     // output open for three seconds. The second frees its worker after one.
-    let (directory, config) =
-        fixture("script = [\"sleep 3 & exit 4\", \"sleep 1\", \"touch third\"]\n");
+    let directory = tempfile::tempdir().unwrap();
 
-    let output = vai_in(
+    let output = run_in(
         directory.path(),
-        &[&config, "--jobs", "2", "--", "sh", "-c", "%{file:script/*}"],
+        &["--jobs", "2"],
+        &[
+            sh("sleep 3 & exit 4", &[]),
+            sh("sleep 1", &[]),
+            sh("touch third", &[]),
+        ],
     );
 
     assert_eq!(output.status.code(), Some(4), "{output:?}");
@@ -1085,62 +697,12 @@ fn jobs_stop_when_a_failed_command_exits_while_its_output_is_still_open() {
 
 #[cfg(unix)]
 #[test]
-fn jobs_with_keep_going_runs_everything() {
-    let (directory, config) =
-        fixture("script = [\"touch a; exit 3\", \"touch b; exit 5\", \"touch c\"]\n");
-
-    let output = vai_in(
-        directory.path(),
-        &[
-            &config,
-            "--jobs",
-            "1",
-            "--keep-going",
-            "--",
-            "sh",
-            "-c",
-            "%{file:script/*}",
-        ],
-    );
-
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
-    for marker in ["a", "b", "c"] {
-        assert!(directory.path().join(marker).exists(), "{marker}");
-    }
-}
-
-#[test]
-fn jobs_reports_a_missing_program() {
-    let (directory, config) = fixture("");
-
-    assert_failure(
-        vai_in(
-            directory.path(),
-            &[&config, "--jobs", "2", "--", "vai-no-such-program"],
-        ),
-        1,
-        "failed to execute `vai-no-such-program`",
-    );
-}
-
-#[cfg(unix)]
-#[test]
 fn jobs_summarise_failed_commands_on_stderr() {
-    let (directory, config) = fixture("[code]\nzero = \"0\"\nsix = \"6\"\n");
+    let script = "echo tail-$0; exit $0";
 
-    let output = vai_in(
-        directory.path(),
-        &[
-            &config,
-            "--jobs",
-            "2",
-            "--keep-going",
-            "--",
-            "sh",
-            "-c",
-            "echo tail-$0; exit $0",
-            "%{file:code/*}",
-        ],
+    let output = run(
+        &["--jobs", "2", "--keep-going"],
+        &[sh(script, &["0"]), sh(script, &["6"])],
     );
 
     assert_eq!(output.status.code(), Some(6), "{output:?}");
@@ -1157,13 +719,10 @@ fn jobs_summarise_failed_commands_on_stderr() {
 
 #[cfg(unix)]
 #[test]
-fn jobs_logs_hold_raw_unprefixed_lines() {
-    let (directory, config) = fixture("[name]\na = \"a\"\nb = \"b\"\n");
+fn logs_hold_raw_unprefixed_lines() {
+    let directory = tempfile::tempdir().unwrap();
 
-    let output = vai_logged(
-        directory.path(),
-        &[&config, "-j", "2", "--", "echo", "hi %{file:name/*}"],
-    );
+    let output = run_logged(directory.path(), &["-j", "2"], &echoes(&["hi a", "hi b"]));
 
     assert!(output.status.success(), "{output:?}");
     let [run] = &run_dirs(directory.path())[..] else {
@@ -1177,14 +736,11 @@ fn jobs_logs_hold_raw_unprefixed_lines() {
 
 #[cfg(unix)]
 #[test]
-fn jobs_split_a_long_line_on_screen_and_keep_it_whole_in_the_log() {
-    let (directory, config) = fixture("name = \"a\"\n");
+fn a_long_line_is_split_on_screen_and_whole_in_the_log() {
+    let directory = tempfile::tempdir().unwrap();
     let script = "head -c 200000 /dev/zero | tr '\\0' $0";
 
-    let output = vai_logged(
-        directory.path(),
-        &[&config, "-j", "2", "--", "sh", "-c", script, "%{file:name}"],
-    );
+    let output = run_logged(directory.path(), &["-j", "2"], &[sh(script, &["a"])]);
 
     assert!(output.status.success(), "{output:?}");
     let out = lines(&output.stdout);
@@ -1207,22 +763,13 @@ fn jobs_split_a_long_line_on_screen_and_keep_it_whole_in_the_log() {
 #[cfg(unix)]
 #[test]
 fn progress_sends_output_to_the_logs_and_repeats_the_tail_of_failures() {
-    let (directory, config) = fixture("[code]\nzero = \"0\"\nsix = \"6\"\n");
+    let directory = tempfile::tempdir().unwrap();
+    let script = "echo tail-$0; exit $0";
 
-    let output = vai_logged(
+    let output = run_logged(
         directory.path(),
-        &[
-            &config,
-            "-j",
-            "1",
-            "--progress",
-            "--keep-going",
-            "--",
-            "sh",
-            "-c",
-            "echo tail-$0; exit $0",
-            "%{file:code/*}",
-        ],
+        &["--progress", "--keep-going"],
+        &[sh(script, &["0"]), sh(script, &["6"])],
     );
 
     assert_eq!(output.status.code(), Some(6), "{output:?}");
@@ -1252,22 +799,10 @@ fn progress_sends_output_to_the_logs_and_repeats_the_tail_of_failures() {
 #[cfg(unix)]
 #[test]
 fn progress_shows_only_the_last_lines_of_a_large_failed_log() {
-    let (directory, config) = fixture("code = \"1\"\n");
+    let directory = tempfile::tempdir().unwrap();
+    let script = "i=0; while [ $i -lt 40000 ]; do echo line-$i; i=$((i+1)); done; exit $0";
 
-    let output = vai_logged(
-        directory.path(),
-        &[
-            &config,
-            "-j",
-            "1",
-            "--progress",
-            "--",
-            "sh",
-            "-c",
-            "i=0; while [ $i -lt 40000 ]; do echo line-$i; i=$((i+1)); done; exit $0",
-            "%{file:code}",
-        ],
-    );
+    let output = run_logged(directory.path(), &["--progress"], &[sh(script, &["1"])]);
 
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
@@ -1280,21 +815,12 @@ fn progress_shows_only_the_last_lines_of_a_large_failed_log() {
 #[cfg(unix)]
 #[test]
 fn progress_without_a_log_dir_warns_and_discards_output() {
-    let (directory, config) = fixture("code = \"3\"\n");
+    let directory = tempfile::tempdir().unwrap();
 
-    let output = vai_in(
+    let output = run_in(
         directory.path(),
-        &[
-            &config,
-            "-j",
-            "1",
-            "--progress",
-            "--",
-            "sh",
-            "-c",
-            "echo secret; echo oops >&2; exit $0",
-            "%{file:code}",
-        ],
+        &["--progress"],
+        &[sh("echo secret; echo oops >&2; exit $0", &["3"])],
     );
 
     assert_eq!(output.status.code(), Some(3), "{output:?}");
@@ -1317,58 +843,27 @@ fn progress_without_a_log_dir_warns_and_discards_output() {
 }
 
 #[test]
-fn progress_requires_jobs() {
-    let (_directory, config) = fixture("");
+fn one_job_prints_exactly_what_several_jobs_print() {
+    let commands = echoes(&["wasm32", "x86_64"]);
+    let run = |jobs: &str| {
+        let output = run(&["-j", jobs], &commands);
+        assert!(output.status.success(), "{output:?}");
+        output
+    };
 
-    let output = vai(&[&config, "--progress", "--", "true"]);
+    let one = run("1");
 
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-}
-
-#[test]
-fn dry_run_ignores_jobs() {
-    let (_directory, config) = fixture(TARGETS);
-    let words = ["--", "echo", "%{file:target/*}"];
-
-    let mut dry_run = vec![config.as_str(), "-n"];
-    dry_run.extend(words);
-    let mut with_jobs = vec![config.as_str(), "-n", "--jobs", "3"];
-    with_jobs.extend(words);
-
-    let dry_run = vai(&dry_run);
-    let with_jobs = vai(&with_jobs);
-    assert!(with_jobs.status.success(), "{with_jobs:?}");
-    assert_eq!(dry_run.stdout, with_jobs.stdout);
-}
-
-#[test]
-fn placeholders_that_differ_only_by_a_redundant_escape_share_an_axis() {
-    let (_directory, config) = fixture("[a]\nx = \"1\"\ny = \"2\"\n");
-
-    for strategy in [&[][..], &["-s", "loop"], &["-s", "matrix"]] {
-        let mut arguments = vec![config.as_str()];
-        arguments.extend_from_slice(strategy);
-        arguments.extend(["--", "echo", "%{file:a/*}", r"%{file:\a/*}"]);
-        assert_stdout(vai(&arguments), "echo 1 1\necho 2 2\n");
-    }
-}
-
-#[test]
-fn patterns_too_large_to_match_together_fail_cleanly() {
-    let (_directory, config) = fixture("");
-    let words: Vec<String> = (0..8)
-        .map(|index| format!("%{{file:k{index}/{}}}", "[!a]".repeat(30_000)))
-        .collect();
-    let mut arguments = vec![config.as_str(), "--", "echo"];
-    arguments.extend(words.iter().map(String::as_str));
-
-    let output = vai(&arguments);
-    assert!(output.stderr.len() < 200, "{} bytes", output.stderr.len());
-    assert_failure(
-        output,
-        1,
-        "the template's 8 patterns are too large to match together",
+    assert_eq!(
+        String::from_utf8(one.stdout.clone()).unwrap(),
+        "wasm32\nx86_64\n"
     );
+    assert!(one.stderr.is_empty(), "{one:?}");
+    let two = run("2");
+    let mut lines: Vec<_> = two.stdout.split(|&b| b == b'\n').collect();
+    lines.sort();
+    let mut expected: Vec<_> = one.stdout.split(|&b| b == b'\n').collect();
+    expected.sort();
+    assert_eq!(lines, expected);
 }
 
 #[cfg(unix)]
@@ -1381,32 +876,32 @@ mod signals {
     const WAIT: Duration = Duration::from_secs(15);
 
     /// Starts `vai --jobs 2` over two commands that run `script` with
-    /// their key as `$0` and `dir` as `$1`.
-    fn spawn_vai(config: &str, dir: &Path, script: &str, grace_ms: &str) -> Child {
-        command(&[
-            config,
-            "--jobs",
-            "2",
-            "--",
-            "sh",
-            "-c",
-            script,
-            "%{file:n/*|key}",
-        ])
-        .arg(dir)
-        .env("VAI_GRACE_MS", grace_ms)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap()
+    /// `a` or `b` as `$0` and `dir` as `$1`.
+    fn spawn_vai(dir: &Path, script: &str, grace_ms: &str) -> Child {
+        let dir = dir.to_str().unwrap();
+        let mut child = command(&["--jobs", "2"])
+            .env("VAI_GRACE_MS", grace_ms)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let input = jsonl(&[sh(script, &["a", dir]), sh(script, &["b", dir])]);
+        // Dropping the pipe closes vai's input, so it starts running.
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child
     }
 
-    fn fixture() -> (TempDir, String, PathBuf) {
-        let (directory, config) = super::fixture("[n]\na = 1\nb = 2\n");
+    fn fixture() -> (TempDir, PathBuf) {
+        let directory = tempfile::tempdir().unwrap();
         let pids = directory.path().join("pids");
         fs::create_dir(&pids).unwrap();
-        (directory, config, pids)
+        (directory, pids)
     }
 
     fn signal(pid: u32, name: &str) {
@@ -1475,9 +970,8 @@ mod signals {
 
     #[test]
     fn sigterm_terminates_running_commands_and_writes_their_output() {
-        let (_directory, config, pids) = fixture();
+        let (_directory, pids) = fixture();
         let mut vai = spawn_vai(
-            &config,
             &pids,
             "echo started-$0; echo $$ > \"$1/$0\"; exec sleep 60",
             "5000",
@@ -1495,8 +989,8 @@ mod signals {
 
     #[test]
     fn sighup_terminates_running_commands() {
-        let (_directory, config, pids) = fixture();
-        let mut vai = spawn_vai(&config, &pids, "echo $$ > \"$1/$0\"; exec sleep 60", "5000");
+        let (_directory, pids) = fixture();
+        let mut vai = spawn_vai(&pids, "echo $$ > \"$1/$0\"; exec sleep 60", "5000");
         let children = recorded_pids(&pids);
 
         signal(vai.id(), "HUP");
@@ -1507,13 +1001,8 @@ mod signals {
 
     #[test]
     fn grandchildren_are_terminated_too() {
-        let (_directory, config, pids) = fixture();
-        let mut vai = spawn_vai(
-            &config,
-            &pids,
-            "sleep 60 & echo $! > \"$1/$0\"; wait",
-            "5000",
-        );
+        let (_directory, pids) = fixture();
+        let mut vai = spawn_vai(&pids, "sleep 60 & echo $! > \"$1/$0\"; wait", "5000");
         let grandchildren = recorded_pids(&pids);
 
         signal(vai.id(), "TERM");
@@ -1524,11 +1013,10 @@ mod signals {
 
     #[test]
     fn a_descendant_outliving_its_leader_is_still_killed() {
-        let (_directory, config, pids) = fixture();
+        let (_directory, pids) = fixture();
         // The leader exits on SIGTERM; its child ignores it and keeps the
         // output pipes open.
         let mut vai = spawn_vai(
-            &config,
             &pids,
             "sh -c 'trap \"\" TERM; echo $$ > \"$0/$1\"; while :; do sleep 1; done' \"$1\" \"$0\" & wait",
             "300",
@@ -1543,9 +1031,8 @@ mod signals {
 
     #[test]
     fn a_command_ignoring_sigterm_is_killed_after_the_grace_period() {
-        let (_directory, config, pids) = fixture();
+        let (_directory, pids) = fixture();
         let mut vai = spawn_vai(
-            &config,
             &pids,
             "trap '' TERM; echo $$ > \"$1/$0\"; while :; do sleep 1; done",
             "300",
@@ -1562,9 +1049,8 @@ mod signals {
 
     #[test]
     fn a_second_signal_kills_at_once_and_still_writes_the_output() {
-        let (_directory, config, pids) = fixture();
+        let (_directory, pids) = fixture();
         let mut vai = spawn_vai(
-            &config,
             &pids,
             "trap '' TERM; echo started-$0; echo $$ > \"$1/$0\"; while :; do sleep 1; done",
             "60000",
@@ -1581,28 +1067,4 @@ mod signals {
         assert_gone(&children);
         assert_eq!(stdout_lines(&mut vai), ["started-a", "started-b"]);
     }
-}
-
-#[test]
-fn one_job_prints_exactly_what_several_jobs_print() {
-    let (_directory, config) = fixture(TARGETS);
-    let run = |jobs: &str| {
-        let output = vai(&[&config, "-j", jobs, "--", "echo", "%{file:target/*}"]);
-        assert!(output.status.success(), "{output:?}");
-        output
-    };
-
-    let one = run("1");
-
-    assert_eq!(
-        String::from_utf8(one.stdout.clone()).unwrap(),
-        "wasm32\nx86_64\n"
-    );
-    assert!(one.stderr.is_empty(), "{one:?}");
-    let two = run("2");
-    let mut lines: Vec<_> = two.stdout.split(|&b| b == b'\n').collect();
-    lines.sort();
-    let mut expected: Vec<_> = one.stdout.split(|&b| b == b'\n').collect();
-    expected.sort();
-    assert_eq!(lines, expected);
 }

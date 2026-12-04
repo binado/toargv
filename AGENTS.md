@@ -1,38 +1,39 @@
 # Agent guidelines
 
-vai reads one TOML or JSON document and expands a command template against it:
-`%{file:builds/*/target}` and inline lists like `%{a,b,c}` become one command per
-match. It prints the commands as shell lines, or runs them (`-j`), up to N at
-once. The file is data: nothing in it is executed or interpreted. It
-works with any generator through standard input and process substitution; do not
-add behavior specific to one tool. `README.md` is the user-facing specification.
+vai is a command runner. It reads JSON Lines, one argv array of strings per line,
+from standard input or a file, and runs each line as a command, up to N at once
+(`-j`), with each command's output grouped until it finishes. Commands are spawned
+directly, never through a shell. It works with any producer of argv arrays (`axes
+--json`, `jq -c`, …); do not add behavior specific to one tool. Template expansion
+lives in a separate project, [axes](https://github.com/binado/axes), and must not
+come back here. `README.md` is the user-facing specification.
 
-Three crates under `crates/`, each with its own `AGENTS.md`. Neither library
-knows the other; only the binary joins them:
+Two crates under `crates/`, each with its own `AGENTS.md`:
 
 ```text
-vai (bin) ──▶ vai-template   Value + Template + Strategy ─▶ Vec<Expansion>
-          └─▶ vai-exec       Vec<Command> + Options + Observer ─▶ Report
+vai (bin) ──▶ vai-exec   Vec<Command> + Options + Observer ─▶ Report
 ```
 
-`vai-template` is free of `Command`, argv, processes and clap. `vai-exec` is free
-of templates, `Value`, clap, indicatif and console. Check with
-`cargo tree -p vai-template` and `cargo tree -p vai-exec`. All three share
-`version.workspace` and release together.
+The binary parses the input into `Vec<Command>` and presents the run. `vai-exec` is
+free of the input format, clap, indicatif and console. Check with
+`cargo tree -p vai-exec`. Both share `version.workspace` and release together.
 
 ## Conventions
 
 - Commit messages use conventional commits.
 - Code comments should not enforce invariants. Those should be enforced by the code design.
 - Keep the fields of public types private; public error types are `#[non_exhaustive]`.
-- Execution never goes through a shell. Printing is deliberately shell syntax, quoted
-  with the `shlex::try_*` API only (the plain quoting APIs are deprecated for security).
-- Do not re-read raw CLI booleans in `main.rs`; resolve flag combinations in `Cli::mode`.
+- Execution never goes through a shell. Commands are shown (logs, failure lines,
+  progress) as shell syntax, quoted with the `shlex::try_*` API only (the plain
+  quoting APIs are deprecated for security).
+- The input contract (JSON Lines of argv arrays, blank lines skipped, every line
+  checked before anything runs) is shared with axes; change it only together.
+- Do not re-read raw CLI flags in `main.rs`; resolve them in `Cli::input` and `Cli::mode`.
 
 ## Commands
 
 ```sh
-mise run ci # format-check + lint + test + test-minimal + build + doc
+mise run ci # format-check + lint + test + build + doc
 
 cargo build --workspace
 cargo test --workspace
@@ -40,12 +41,11 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 
 # single test / single file
-cargo test -p vai --test cli prints_one_line_per_command
-cargo test -p vai-template --test expand
-cargo test -p vai-template --no-default-features
+cargo test -p vai --test cli reads_commands_from_standard_input
+cargo test -p vai-exec --test run
 
 # run the CLI without installing
-cargo run -p vai -- params.toml -- echo '%{file:name}'
+printf '%s\n' '["echo","a"]' '["echo","b"]' | cargo run -p vai -- -j2
 ```
 
 ## Testing
@@ -56,7 +56,6 @@ in each crate's `AGENTS.md`.
 
 ## Documentation
 
-`README.md` is the user-facing file format and CLI specification;
-`crates/vai-template/README.md` and `crates/vai-exec/README.md` are checked as
-doctests. Any placeholder, strategy, argv-boundary, or execution behavior change
-requires a matching README update.
+`README.md` is the user-facing input format and CLI specification;
+`crates/vai-exec/README.md` is checked as a doctest. Any input-format, argv-boundary,
+or execution behavior change requires a matching README update.

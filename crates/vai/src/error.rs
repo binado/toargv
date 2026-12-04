@@ -1,19 +1,30 @@
+use std::io;
+use std::path::PathBuf;
+
 use thiserror::Error;
 
-use crate::job::MissingCommand;
+use crate::input::InputError;
 
 /// Anything that stops `vai` from finishing its work.
 #[derive(Debug, Error)]
 pub enum Error {
-    /// Loading, parsing, lookup or expansion failed.
+    /// Standard input could not be read.
+    #[error("failed to read standard input: {0}")]
+    ReadStdin(#[source] io::Error),
+
+    /// The input file could not be read.
+    #[error("failed to read `{}`: {source}", path.display())]
+    ReadFile {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// A line of the command list is not a command.
     #[error(transparent)]
-    Template(#[from] vai_template::Error),
+    Input(#[from] InputError),
 
     /// A command could not be run, or shown as shell syntax.
     #[error(transparent)]
     Exec(#[from] vai_exec::Error),
-
-    /// An expansion has no program.
-    #[error(transparent)]
-    MissingCommand(#[from] MissingCommand),
 }

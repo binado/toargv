@@ -1,7 +1,7 @@
 # vai-exec
 
 Running commands and reporting what happens, through
-`run(commands, &Options, &dyn Observer)`. Free of templates, `Value`, clap, indicatif and
+`run(commands, &Options, &dyn Observer)`. Free of the CLI's input format, clap, indicatif and
 console. It does no printing, signal handling or `process::exit`. The crate is
 `#![forbid(unsafe_code)]`.
 
