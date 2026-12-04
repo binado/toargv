@@ -3,8 +3,6 @@ use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
 
-use vai::Format;
-
 /// Parsed `vai` command-line arguments.
 #[derive(Debug, Parser)]
 #[command(
@@ -12,16 +10,13 @@ use vai::Format;
     version,
     styles = crate::style::help(),
     about = "Turn a TOML or JSON file into commands",
-    override_usage = "vai <CONFIG> [--format <FORMAT>] \
-        [--json | --check | --exec [-n] [--keep-going] [-j <N> [--log-dir <DIR>]]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
+    override_usage = "vai <CONFIG> [--json | --check | --exec [-n] [--keep-going] [-j <N> [--log-dir <DIR>]]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
 )]
 pub struct Cli {
     /// TOML or JSON parameter file, or `-` for standard input.
+    ///
+    /// A .toml or .json extension names the format; otherwise it is read from the content.
     pub config: PathBuf,
-
-    /// Configuration format, overriding the file extension.
-    #[arg(long, value_enum)]
-    pub format: Option<Format>,
 
     /// How to combine two or more varying patterns.
     #[arg(short = 's', long, value_enum, value_name = "STRATEGY")]

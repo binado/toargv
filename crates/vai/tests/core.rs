@@ -3,9 +3,7 @@ use std::path::Path;
 use std::process::Command;
 
 use tempfile::tempdir;
-use vai::{
-    Cmd, Error, Format, Strategy, Template, expand, load_config, render_command, render_shell,
-};
+use vai::{Cmd, Error, Strategy, Template, expand, load_config, render_command, render_shell};
 
 fn shell(arguments: &[&str]) -> String {
     let owned: Vec<String> = arguments.iter().map(|value| value.to_string()).collect();
@@ -13,7 +11,7 @@ fn shell(arguments: &[&str]) -> String {
 }
 
 fn expand_file(path: &Path, words: &[&str]) -> Vec<Cmd> {
-    let value = load_config(path, None).unwrap();
+    let value = load_config(path).unwrap();
     let template = Template::parse(words).unwrap();
     expand(&value, &template, None).unwrap()
 }
@@ -61,26 +59,58 @@ fn nested_toml_tables_keep_file_order() {
 }
 
 #[test]
-fn format_overrides_the_extension() {
+fn the_extension_names_the_format() {
     let directory = tempdir().unwrap();
-    for name in ["config", "config.yaml", "config.toml"] {
-        let path = directory.path().join(name);
-        fs::write(&path, r#"{"value":1}"#).unwrap();
-        assert_eq!(load_config(&path, Some(Format::Json)).unwrap()["value"], 1);
+    let path = directory.path().join("config.toml");
+    fs::write(&path, r#"{"value":1}"#).unwrap();
+    assert!(matches!(
+        load_config(&path).unwrap_err(),
+        Error::ParseConfig { format: "TOML", .. }
+    ));
+
+    let path = directory.path().join("config.yaml");
+    fs::write(&path, "value = 1").unwrap();
+    assert!(matches!(
+        load_config(&path).unwrap_err(),
+        Error::UnsupportedConfigFormat(_)
+    ));
+}
+
+#[test]
+fn an_extensionless_path_is_read_by_content() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config");
+    let cases = [
+        ("{\"zz\":1,\"aa\":2}", serde_json::json!({"zz": 1, "aa": 2})),
+        ("  [1, 2]", serde_json::json!([1, 2])),
+        ("[1]", serde_json::json!([1])),
+        (
+            "[table]\nkey = 1\n",
+            serde_json::json!({"table": {"key": 1}}),
+        ),
+        (
+            "[[bin]]\nname = \"a\"\n",
+            serde_json::json!({"bin": [{"name": "a"}]}),
+        ),
+        ("value = 1\n", serde_json::json!({"value": 1})),
+        ("", serde_json::json!({})),
+    ];
+    for (contents, expected) in cases {
+        fs::write(&path, contents).unwrap();
+        assert_eq!(load_config(&path).unwrap(), expected, "{contents:?}");
     }
 }
 
 #[test]
-fn a_missing_format_is_an_error() {
+fn a_bracketed_document_reports_the_likelier_parser() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("config");
-    fs::write(&path, "value = 1").unwrap();
-
-    for source in [path.as_path(), Path::new("-")] {
-        assert!(matches!(
-            load_config(source, None).unwrap_err(),
-            Error::MissingFormat(_)
-        ));
+    for (contents, expected) in [("[table]\nkey = \n", "TOML"), ("[1, 2,", "JSON")] {
+        fs::write(&path, contents).unwrap();
+        match load_config(&path).unwrap_err() {
+            Error::ParseConfig { format, .. } => assert_eq!(format, expected, "{contents:?}"),
+            other => panic!("{other:?}"),
+        }
     }
 }
 
@@ -96,11 +126,11 @@ fn loads_json_and_normalizes_toml_datetimes() {
     )
     .unwrap();
 
-    assert_eq!(load_config(&json_path, None).unwrap()["nested"]["value"], 3);
-    assert_eq!(load_config(&toml_path, None).unwrap()["date"], "2026-08-13");
-    assert_eq!(load_config(&toml_path, None).unwrap()["time"], "10:30:00");
+    assert_eq!(load_config(&json_path).unwrap()["nested"]["value"], 3);
+    assert_eq!(load_config(&toml_path).unwrap()["date"], "2026-08-13");
+    assert_eq!(load_config(&toml_path).unwrap()["time"], "10:30:00");
     assert_eq!(
-        load_config(&toml_path, None).unwrap()["when"],
+        load_config(&toml_path).unwrap()["when"],
         "2026-08-13T10:30:00Z"
     );
 }
@@ -146,7 +176,7 @@ fn rejects_unknown_config_extensions() {
     fs::write(&path, "value: 1").unwrap();
 
     assert!(
-        load_config(&path, None)
+        load_config(&path)
             .unwrap_err()
             .to_string()
             .contains(".toml")
@@ -178,7 +208,7 @@ fn load_config_from(source: &str) -> serde_json::Value {
     let directory = tempdir().unwrap();
     let path = directory.path().join("params.toml");
     fs::write(&path, source).unwrap();
-    load_config(&path, None).unwrap()
+    load_config(&path).unwrap()
 }
 
 fn argv(command: &Command) -> Vec<&str> {

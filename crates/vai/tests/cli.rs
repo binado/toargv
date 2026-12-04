@@ -93,17 +93,7 @@ fn prints_a_blank_line_for_an_empty_template() {
 #[test]
 fn json_prints_expanded_argv_in_order() {
     let output = vai_stdin(
-        &[
-            "-",
-            "--format",
-            "json",
-            "--json",
-            "--",
-            "%{program/*}",
-            "%{text}",
-            "",
-            "--json",
-        ],
+        &["-", "--json", "--", "%{program/*}", "%{text}", "", "--json"],
         r#"{"program":{"zz":"first","aa":"second"},"text":"a b\n\u0000\""}"#,
     );
     assert!(output.status.success(), "{output:?}");
@@ -477,36 +467,41 @@ fn dry_run_prints_the_exec_commands() {
 }
 
 #[test]
-fn reads_standard_input() {
+fn reads_standard_input_by_content() {
     assert_stdout(
-        vai_stdin(
-            &["-", "--format", "toml", "--", "echo", "%{name}"],
-            "name = \"a b\"\n",
-        ),
+        vai_stdin(&["-", "--", "echo", "%{name}"], "name = \"a b\"\n"),
         "echo 'a b'\n",
     );
     assert_stdout(
-        vai_stdin(
-            &["-", "--format", "json", "--", "echo", "%{*}"],
-            r#"{"zz":1,"aa":2}"#,
-        ),
+        vai_stdin(&["-", "--", "echo", "%{*}"], r#"{"zz":1,"aa":2}"#),
         "echo 1\necho 2\n",
     );
-    assert_failure(vai(&["-"]), 1, "--format");
+    assert_stdout(
+        vai_stdin(&["-", "--", "echo", "%{a/*}"], "[a]\nzz = 1\naa = 2\n"),
+        "echo 1\necho 2\n",
+    );
+    assert_failure(
+        vai_stdin(&["-", "--", "echo", "%{*}"], "[1, 2,"),
+        1,
+        "failed to parse JSON configuration `-`",
+    );
 }
 
 #[test]
-fn extensionless_paths_require_a_format() {
+fn reads_an_extensionless_path_by_content() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("params");
     fs::write(&path, "name = \"a b\"\n").unwrap();
     let path = path.to_str().unwrap();
 
-    assert_failure(vai(&[path]), 1, "--format");
-    assert_stdout(
-        vai(&[path, "--format", "toml", "--", "echo", "%{name}"]),
-        "echo 'a b'\n",
-    );
+    assert_stdout(vai(&[path, "--", "echo", "%{name}"]), "echo 'a b'\n");
+}
+
+#[test]
+fn format_is_not_an_option() {
+    let (_directory, config) = fixture("name = \"x\"\n");
+
+    assert_eq!(vai(&[&config, "--format", "toml"]).status.code(), Some(2));
 }
 
 #[test]

@@ -35,7 +35,7 @@ $ vai params.toml --exec -s loop -- cargo build --target '%{target/*}' --profile
 ```
 
 ```text
-vai <CONFIG> [--format toml|json] [--json | --check | --exec [-n] [--keep-going] [-j N [--progress] [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
+vai <CONFIG> [--json | --check | --exec [-n] [--keep-going] [-j N [--progress] [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 Run `vai --help` for the options.
@@ -97,7 +97,7 @@ echo 'Hello,' Brazil
 - `--progress` (with `--jobs`) replaces the streamed output with a spinner per running command, which becomes ✓ or ✗ with its elapsed time; without a terminal one plain line is printed per finished command. Output is not shown: it goes to the logs when `--log-dir` or `$VAI_LOG_DIR` is set, and vai then repeats the last lines of each failed log. Without a log directory the output is discarded, vai warns about it on stderr before starting, and after a failure it suggests rerunning with `--log-dir`.
 - `-n` prints the same lines with or without `--jobs`.
 - Errors, warnings, failure lines, and `--help` are colored when the stream is a terminal. Set `NO_COLOR` (or `CLICOLOR=0`) to turn the colors off; output that is piped or redirected is never colored.
-- `-` reads standard input. `--format` is required for standard input and for paths without a `.toml` or `.json` extension.
+- `-` reads standard input. A `.toml` or `.json` extension names the format, and any other extension is an error. Standard input and paths without an extension, such as `<(generator)`, are read by content: a document starting with `{` is JSON, one starting with `[` is JSON if it parses as JSON and TOML otherwise, and anything else is TOML.
 
 ## Caveats
 

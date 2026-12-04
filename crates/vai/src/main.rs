@@ -32,7 +32,7 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<Outcome, vai::Error> {
-    let value = load_config(&cli.config, cli.format)?;
+    let value = load_config(&cli.config)?;
     let template = Template::parse(&cli.template)?;
     let commands = expand(&value, &template, cli.strategy.map(Into::into))?;
 
