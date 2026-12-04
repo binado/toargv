@@ -51,7 +51,8 @@ not part of the library API and use only its public items:
 - **`children`** — the registry of running children for `--jobs`. On unix each child
   leads its own process group (`process_group(0)`); the first SIGINT, SIGTERM or
   SIGHUP sends SIGTERM to every registered group, waits a fixed 5 s grace period,
-  then SIGKILLs; a second signal SIGKILLs at once and exits 130. It signals groups with `nix::killpg`, so the crate has no
+  then SIGKILLs, and a group stays registered until it is empty, since a grandchild can
+  outlive its leader; a second signal SIGKILLs at once and exits 130. It signals groups with `nix::killpg`, so the crate has no
   `unsafe`. `run_sequential` does not use it: it inherits the terminal.
 
 - **`exec`** — running a `Vec<Cmd>`: echo, spawn, wait, labels, streaming, logs, the

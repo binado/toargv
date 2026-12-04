@@ -142,6 +142,8 @@ pub fn run_parallel(
         done
     });
 
+    // Commands that outlive their leader are still being killed.
+    registry.settle();
     let interrupted = stop.is_interrupted();
     if !interrupted {
         report_failures(&finished, progress);
@@ -309,7 +311,7 @@ impl Job {
             .spawn(&mut self.command)
             .and_then(|mut child| {
                 let status = child.wait();
-                registry.deregister(child.id());
+                registry.reaped();
                 status
             })
             .map_err(|source| spawn_error(&self.command, source))
@@ -345,7 +347,7 @@ impl Job {
             scope.spawn(|| sink.pump(Stream::Stdout, stdout));
             scope.spawn(|| sink.pump(Stream::Stderr, stderr));
             let status = child.wait();
-            registry.deregister(child.id());
+            registry.reaped();
             if let Ok(status) = &status {
                 on_exit(status);
             }

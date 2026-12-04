@@ -1344,6 +1344,25 @@ mod signals {
     }
 
     #[test]
+    fn a_descendant_outliving_its_leader_is_still_killed() {
+        let (_directory, config, pids) = fixture();
+        // The leader exits on SIGTERM; its child ignores it and keeps the
+        // output pipes open.
+        let mut vai = spawn_vai(
+            &config,
+            &pids,
+            "sh -c 'trap \"\" TERM; echo $$ > \"$0/$1\"; while :; do sleep 1; done' \"$1\" \"$0\" & wait",
+            "300",
+        );
+        let descendants = recorded_pids(&pids);
+
+        signal(vai.id(), "TERM");
+
+        assert_eq!(wait_exit(&mut vai).code(), Some(130));
+        assert_gone(&descendants);
+    }
+
+    #[test]
     fn a_command_ignoring_sigterm_is_killed_after_the_grace_period() {
         let (_directory, config, pids) = fixture();
         let mut vai = spawn_vai(

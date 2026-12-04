@@ -20,6 +20,9 @@ const GRACE: Duration = Duration::from_secs(5);
 /// use it to avoid waiting the full grace period.
 const GRACE_ENV: &str = "VAI_GRACE_MS";
 
+/// How long to wait for killed processes to disappear before giving up.
+const KILL_WAIT: Duration = Duration::from_secs(1);
+
 fn grace() -> Duration {
     std::env::var(GRACE_ENV)
         .ok()
@@ -27,64 +30,104 @@ fn grace() -> Duration {
         .map_or(GRACE, Duration::from_millis)
 }
 
-/// The running commands of one parallel run.
+/// The process groups of one parallel run.
 pub struct Registry {
     stop: Stop,
-    pids: Mutex<Vec<u32>>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    /// Leaders' pids. A group stays here after its leader was waited for until
+    /// no process is left in it, since a grandchild can outlive the leader.
+    groups: Vec<u32>,
+    /// When terminated groups must be killed. Set by [`Registry::terminate`].
+    deadline: Option<Instant>,
+}
+
+impl State {
+    /// Forgets the groups that no longer have a process. A pid is not reused
+    /// while its group exists, so a remaining entry is never somebody else's.
+    fn prune(&mut self) {
+        self.groups.retain(|&pid| group_exists(pid));
+    }
 }
 
 impl Registry {
     pub fn new(stop: Stop) -> Self {
         Self {
             stop,
-            pids: Mutex::new(Vec::new()),
+            state: Mutex::new(State::default()),
         }
     }
 
     /// Spawns `command` as the leader of a new process group and registers it.
     ///
-    /// Pair it with [`Registry::deregister`] once the child has been waited
-    /// for. A child that starts after an interrupt is killed at once.
+    /// Pair it with [`Registry::reaped`] once the child has been waited for. A
+    /// child that starts after an interrupt is killed at once.
     pub fn spawn(&self, command: &mut Command) -> io::Result<Child> {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(command, 0);
         let child = command.spawn()?;
-        let mut pids = lock(&self.pids);
-        pids.push(child.id());
+        let mut state = lock(&self.state);
+        state.groups.push(child.id());
         // The interrupt may have come after the last signal pass and before
         // the registration above.
         if self.stop.is_interrupted() {
             signal_group(child.id(), Signal::Kill);
         }
-        drop(pids);
+        drop(state);
         Ok(child)
     }
 
-    /// Forgets a child that has been waited for, so its pid is never signalled.
-    pub fn deregister(&self, pid: u32) {
-        lock(&self.pids).retain(|&p| p != pid);
+    /// Notes that a child was waited for. Its group stays registered while a
+    /// descendant is still alive.
+    pub fn reaped(&self) {
+        lock(&self.state).prune();
     }
 
-    /// Asks every running command's group to exit, then kills what is left
-    /// after the grace period.
+    /// Sends SIGTERM to every running group and starts the grace period.
+    /// [`Registry::settle`] then enforces it.
     pub fn terminate(&self) {
-        self.signal_all(Signal::Term);
-        let deadline = Instant::now() + grace();
-        while Instant::now() < deadline && !lock(&self.pids).is_empty() {
+        let mut state = lock(&self.state);
+        state.deadline = Some(Instant::now() + grace());
+        for &pid in &state.groups {
+            signal_group(pid, Signal::Term);
+        }
+    }
+
+    /// After [`Registry::terminate`], waits until every group is gone and kills
+    /// those still there when the grace period ends. Returns at once when no
+    /// termination was started.
+    pub fn settle(&self) {
+        let Some(deadline) = lock(&self.state).deadline else {
+            return;
+        };
+        let mut killed = false;
+        let mut give_up = None;
+        loop {
+            let mut state = lock(&self.state);
+            state.prune();
+            if state.groups.is_empty() || give_up.is_some_and(|at| Instant::now() >= at) {
+                return;
+            }
+            if !killed && Instant::now() >= deadline {
+                for &pid in &state.groups {
+                    signal_group(pid, Signal::Kill);
+                }
+                killed = true;
+                // Killed processes still need to be reaped by whoever adopted them.
+                give_up = Some(Instant::now() + KILL_WAIT);
+            }
+            drop(state);
             thread::sleep(Duration::from_millis(10));
         }
-        self.kill_now();
     }
 
-    /// Kills every running command's group at once.
+    /// Kills every running group at once.
     pub fn kill_now(&self) {
-        self.signal_all(Signal::Kill);
-    }
-
-    /// Signals under the lock, so a pid that was deregistered is never hit.
-    fn signal_all(&self, signal: Signal) {
-        for &pid in lock(&self.pids).iter() {
-            signal_group(pid, signal);
+        for &pid in &lock(&self.state).groups {
+            signal_group(pid, Signal::Kill);
         }
     }
 }
@@ -100,8 +143,9 @@ pub fn install_signal_handler(stop: &Stop, registry: &Arc<Registry>) {
             registry.kill_now();
             std::process::exit(130);
         }
+        registry.terminate();
         let registry = Arc::clone(&registry);
-        thread::spawn(move || registry.terminate());
+        thread::spawn(move || registry.settle());
     });
 }
 
@@ -125,6 +169,20 @@ fn signal_group(pid: u32, signal: Signal) {
     };
     // A group that is already gone fails with ESRCH, which needs no handling.
     let _ = killpg(Pid::from_raw(pid), signal);
+}
+
+/// Whether any process, a zombie included, is still in the group.
+#[cfg(unix)]
+fn group_exists(pid: u32) -> bool {
+    use nix::sys::signal::killpg;
+    use nix::unistd::Pid;
+
+    i32::try_from(pid).is_ok_and(|pid| killpg(Pid::from_raw(pid), None).is_ok())
+}
+
+#[cfg(not(unix))]
+fn group_exists(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(not(unix))]
