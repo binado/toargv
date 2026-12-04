@@ -74,6 +74,21 @@ pub enum JobState {
 }
 
 impl JobState {
+    /// The state as written in JSON and shown to users.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Paused => "paused",
+            Self::Running => "running",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Orphaned => "orphaned",
+            Self::Lost => "lost",
+            Self::Stale => "stale",
+        }
+    }
+
     /// Whether the job will never change state again.
     pub const fn is_final(self) -> bool {
         matches!(
@@ -85,5 +100,11 @@ impl JobState {
     /// Whether the job holds CPUs and GPUs in the budget.
     pub const fn holds_reservation(self) -> bool {
         matches!(self, Self::Running | Self::Orphaned)
+    }
+}
+
+impl fmt::Display for JobState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
