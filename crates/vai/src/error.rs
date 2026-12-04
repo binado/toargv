@@ -27,4 +27,8 @@ pub enum Error {
     /// A command could not be run, or shown as shell syntax.
     #[error(transparent)]
     Exec(#[from] vai_exec::Error),
+
+    /// The subcommand belongs to the daemon, which does not exist yet.
+    #[error("`vai {0}` is not implemented yet")]
+    NotImplemented(&'static str),
 }

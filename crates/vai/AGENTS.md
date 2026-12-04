@@ -5,9 +5,12 @@ happens. All modules are private.
 
 ## Modules
 
-- **`cli`** — clap. `Cli::input` resolves the positional (`None` or `-` is
-  `Input::Stdin`), and `Cli::mode` resolves the flags into `Run` (private fields),
-  which builds `vai_exec::Options`. It does not walk paths.
+- **`cli`** — clap. `Cli` holds a `Command` subcommand. `RunArgs::input` resolves the
+  positional (`None` or `-` is `Input::Stdin`), and `RunArgs::mode` resolves the flags
+  into `Run` (private fields), which builds `vai_exec::Options`. It does not walk
+  paths. `cli::planned` holds the daemon subcommands' arguments, parsed with
+  `vai-proto`'s `FromStr` types (`Target`, `SweepName`, `Threads`) and the private
+  `duration` parser; it carries `#![expect(dead_code)]` until the daemon reads them.
 - **`input`** — `parse`: JSON Lines → `Vec<Command>`. Every line is parsed before any
   command is returned. Each line that is not blank (only ASCII whitespace) must be a
   JSON array of strings with at least one element; each argument is also checked with
@@ -21,22 +24,25 @@ happens. All modules are private.
   `report_failures`/`tail`.
 - **`style`** — colors of messages on stderr and of `--help`. Every style goes through
   `console` with `for_stderr`, so `NO_COLOR` and non-terminals get plain text.
-- **`error`** — the CLI `Error`: `ReadStdin`, `ReadFile`, `Input`, `Exec`.
-- **`main`** — read the whole input once, parse once, then run. It contains no
-  parsing rules.
+- **`error`** — the CLI `Error`: `ReadStdin`, `ReadFile`, `Input`, `Exec`,
+  `NotImplemented`.
+- **`main`** — dispatch on the subcommand. For `run`: read the whole input once,
+  parse once, then run. Every other subcommand is `Error::NotImplemented` (exit 1).
+  It contains no parsing rules.
 
 ## CLI surface
 
-One flat command, no subcommands:
-
 ```text
-vai [INPUT] [-j N] [--keep-going] [--progress] [--log-dir DIR]
+vai run [INPUT] [-j N] [--keep-going] [--progress] [--log-dir DIR]
+vai submit | resubmit | ps | show | logs | wait | cancel | daemon   # not implemented yet
 ```
 
-Running is the only mode. `-j` defaults to 1 (sequential, in input order). Every
-flag combination is valid; `--log-dir` and `VAI_LOG_DIR` (both clap) are the only
-way to get a log directory, and there is no default one. There is no template, no
-printing mode and no `--`-delimited trailing argv.
+A bare `vai` prints the subcommands and exits 2. `run` is the only working mode. `-j`
+defaults to 1 (sequential, in input order). Every `run` flag combination is valid;
+`--log-dir` and `VAI_LOG_DIR` (both clap) are the only way to get a log directory,
+and there is no default one. `run` has no template, no printing mode and no
+`--`-delimited trailing argv. The planned subcommands follow `DESIGN.md`'s CLI
+section; their argument errors are usage errors (exit 2).
 
 ## Behavior
 
@@ -65,4 +71,5 @@ printing mode and no `--`-delimited trailing argv.
 CLI tests spawn the real binary with `env!("CARGO_BIN_EXE_vai")` and feed it JSON
 Lines (built with `serde_json`) on stdin or from a tempfile, covering the input
 contract and its errors, argv boundaries, output grouping, logs, exit statuses,
-signals, and usage errors.
+signals, and usage errors. `command()` prepends `run`; `bare()` runs `vai` with
+exactly the given arguments, for the subcommand tests.

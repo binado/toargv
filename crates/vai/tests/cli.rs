@@ -27,9 +27,21 @@ fn jsonl(commands: &[Argv]) -> String {
         .collect()
 }
 
-fn command(arguments: &[&str]) -> Command {
+/// `vai` with `arguments`, and neither a log directory nor a session from
+/// the environment.
+fn bare(arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_vai"));
-    command.args(arguments).env_remove("VAI_LOG_DIR");
+    command
+        .args(arguments)
+        .env_remove("VAI_LOG_DIR")
+        .env_remove("VAI_SESSION");
+    command
+}
+
+/// `vai run` with `arguments`.
+fn command(arguments: &[&str]) -> Command {
+    let mut command = bare(&["run"]);
+    command.args(arguments);
     command
 }
 
@@ -223,7 +235,7 @@ fn every_line_must_be_an_array_of_strings() {
 fn a_newline_in_an_argument_stays_one_argument() {
     // `printf` writes the JSON escape `\n`, which vai decodes into a newline.
     let script = format!(
-        r#"printf '%s\n' '["sh","-c","printf \"<%s>\" \"$0\"","a\nb"]' | '{}'"#,
+        r#"printf '%s\n' '["sh","-c","printf \"<%s>\" \"$0\"","a\nb"]' | '{}' run"#,
         env!("CARGO_BIN_EXE_vai")
     );
 
@@ -274,6 +286,72 @@ fn removed_and_invalid_options_are_usage_errors() {
         &["--jobs", "x"],
     ] {
         assert_eq!(vai(flags, "").status.code(), Some(2), "{flags:?}");
+    }
+}
+
+// Subcommands
+
+#[test]
+fn bare_vai_is_a_usage_error_and_lists_the_subcommands() {
+    let output = output(bare(&[]), "");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for name in ["run", "submit", "ps", "wait", "cancel", "daemon"] {
+        assert!(stderr.contains(name), "{name}: {stderr}");
+    }
+}
+
+#[test]
+fn daemon_subcommands_are_not_implemented_yet() {
+    for arguments in [
+        &["submit", "--", "echo", "hi"][..],
+        &["submit", "--cpus", "4", "--threads", "off", "--", "true"],
+        &["submit", "--sweep", "grid", "--max-running", "2"],
+        &["resubmit", "--stale"],
+        &["resubmit", "3", "grid.1", "grid"],
+        &["ps", "--all", "--json"],
+        &["show", "3"],
+        &["logs", "grid.0", "--tail", "5", "--stderr"],
+        &["wait", "1", "2", "--timeout", "10m", "--json"],
+        &["cancel", "grid"],
+        &["daemon"],
+        &["daemon", "stop", "--force"],
+    ] {
+        let name = arguments[0];
+        assert_failure(
+            output(bare(arguments), ""),
+            1,
+            &format!("`vai {name}` is not implemented yet"),
+        );
+    }
+}
+
+#[test]
+fn daemon_subcommand_arguments_are_checked() {
+    for arguments in [
+        &["submit"][..],
+        &["submit", "echo"],
+        &["submit", "--cpus", "0", "--", "true"],
+        &["submit", "--threads", "0", "--", "true"],
+        &["submit", "--max-running", "2", "--", "true"],
+        &["submit", "--sweep", "a/b"],
+        &["submit", "--sweep", "123"],
+        &["submit", "--sweep", "grid", "--", "true"],
+        &["resubmit"],
+        &["resubmit", "--stale", "3"],
+        &["show"],
+        &["show", "grid.x"],
+        &["wait"],
+        &["wait", "1", "--timeout", "10d"],
+        &["wait", "1", "--timeout", "m"],
+        &["cancel"],
+        &["daemon", "launch"],
+    ] {
+        assert_eq!(
+            output(bare(arguments), "").status.code(),
+            Some(2),
+            "{arguments:?}"
+        );
     }
 }
 

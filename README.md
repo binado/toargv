@@ -1,6 +1,8 @@
 # vai
 
-`vai` runs commands read as JSON Lines, one argv array per line, up to N at once, with each command's output grouped like GNU `parallel`.
+`vai run` runs commands read as JSON Lines, one argv array per line, up to N at once, with each command's output grouped like GNU `parallel`.
+
+vai is growing into a per-user daemon that runs jobs under a shared CPU budget (see [DESIGN.md](DESIGN.md)). Its subcommands are listed under [Planned subcommands](#planned-subcommands) and are not implemented yet.
 
 vai used to expand command templates over TOML and JSON files as well. That expander now lives in its own project, [axes](https://github.com/binado/axes), and writes the format vai reads.
 
@@ -13,20 +15,20 @@ cargo install vai
 ## Usage
 
 ```text
-vai [INPUT] [-j N] [--keep-going] [--progress] [--log-dir DIR]
+vai run [INPUT] [-j N] [--keep-going] [--progress] [--log-dir DIR]
 ```
 
-Run `vai --help` for the options. Generate the commands with `axes` and run four at a time:
+Run `vai run --help` for the options. A bare `vai` prints the list of subcommands and exits 2. Generate the commands with `axes` and run four at a time:
 
 ```console
-$ axes params.toml --json -- cargo build --target '%{file:target/*}' | vai -j4
+$ axes params.toml --json -- cargo build --target '%{file:target/*}' | vai run -j4
 ```
 
 Any program that writes argv arrays works, for example `jq -c`:
 
 ```console
-$ jq -c '.targets[] | ["cargo", "build", "--target", .]' targets.json | vai -j4
-$ printf '%s\n' '["echo","a b"]' '["echo","c"]' | vai
+$ jq -c '.targets[] | ["cargo", "build", "--target", .]' targets.json | vai run -j4
+$ printf '%s\n' '["echo","a b"]' '["echo","c"]' | vai run
 a b
 c
 ```
@@ -58,6 +60,24 @@ Since vai's own standard input carries the command list, the commands' standard 
 - `--progress` (`-p`) replaces the commands' output with a spinner per running command, which becomes ✓ or ✗ with its elapsed time; without a terminal one plain line is printed per finished command. Output is not shown: it goes to the logs when `--log-dir` or `$VAI_LOG_DIR` is set, and vai then repeats the last lines of each failed log. Without a log directory the output is discarded, vai warns about it on stderr before starting, and after a failure it suggests rerunning with `--log-dir`.
 - On unix each command runs in its own process group. Ctrl-C, SIGTERM or SIGHUP stops new commands, sends SIGTERM to every running command's process group (so grandchildren are reached too), waits up to 5 seconds, then sends SIGKILL to what is left, and vai exits with status 130; the output the commands produced is written as each one ends. A second signal sends SIGKILL at once and exits after writing the held output, or after one second if that takes longer; a third exits at once. A command in its own process group that opens `/dev/tty` is stopped by SIGTTIN; vai already closes standard input and pipes the output, so this is rare.
 - Errors, warnings, failure lines, and `--help` are colored when the stream is a terminal. Set `NO_COLOR` (or `CLICOLOR=0`) to turn the colors off; output that is piped or redirected is never colored.
+
+## Planned subcommands
+
+These parse their arguments, so usage errors exit 2, but otherwise exit 1 with `` `vai <name>` is not implemented yet ``:
+
+```text
+vai submit [--cpus N] [--threads auto|N|off] [--label L] [--session ID] -- ARGV…
+vai submit --sweep NAME [--max-running N] [--cpus N] [--threads …] < jobs.jsonl
+vai resubmit TARGET…|--stale
+vai ps [TARGET] [--all] [--json]
+vai show TARGET
+vai logs TARGET [--tail N] [--follow] [--stderr]
+vai wait TARGET… [--timeout DURATION] [--json]
+vai cancel TARGET…
+vai daemon [start|stop [--force]|restart|status]
+```
+
+A `TARGET` is a job id (`12`), a job of a sweep (`grid.3`, counting from 0) or a whole sweep (`grid`). Sweep names use ASCII letters, digits, `-` and `_`, and are not only digits. `--session` defaults to `$VAI_SESSION`. `DURATION` is a number of seconds, optionally followed by `s`, `m` or `h`.
 
 ## Caveats
 

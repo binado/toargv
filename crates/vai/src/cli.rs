@@ -1,9 +1,11 @@
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use clap::Parser;
+use clap::{Args, Parser, Subcommand};
 
 use vai_exec::{Cancel, Capture, Options};
+use vai_proto::{SweepName, Target, Threads};
 
 /// Parsed `vai` command-line arguments.
 #[derive(Debug, Parser)]
@@ -11,10 +13,61 @@ use vai_exec::{Cancel, Capture, Options};
     name = "vai",
     version,
     styles = crate::style::help(),
-    about = "Run commands read as JSON Lines, one argv array per line",
-    override_usage = "vai [INPUT] [-j <N>] [--keep-going] [--progress] [--log-dir <DIR>]"
+    about = "Run argv commands read as JSON Lines",
+    arg_required_else_help = true
 )]
 pub struct Cli {
+    /// What to do.
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+/// A `vai` subcommand.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Run commands read as JSON Lines, one argv array per line, here and now.
+    #[command(
+        override_usage = "vai run [INPUT] [-j <N>] [--keep-going] [--progress] [--log-dir <DIR>]"
+    )]
+    Run(RunArgs),
+    /// Queue a job with the daemon (not implemented yet).
+    Submit(planned::Submit),
+    /// Queue stale jobs again, capturing the environment anew (not implemented yet).
+    Resubmit(planned::Resubmit),
+    /// List jobs (not implemented yet).
+    Ps(planned::Ps),
+    /// Show a job's record (not implemented yet).
+    Show(planned::Show),
+    /// Show a job's output (not implemented yet).
+    Logs(planned::Logs),
+    /// Wait for jobs to finish (not implemented yet).
+    Wait(planned::Wait),
+    /// Cancel jobs (not implemented yet).
+    Cancel(planned::Targets),
+    /// Run or control the daemon (not implemented yet).
+    Daemon(planned::Daemon),
+}
+
+impl Command {
+    /// The subcommand's name, as typed.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Run(_) => "run",
+            Self::Submit(_) => "submit",
+            Self::Resubmit(_) => "resubmit",
+            Self::Ps(_) => "ps",
+            Self::Show(_) => "show",
+            Self::Logs(_) => "logs",
+            Self::Wait(_) => "wait",
+            Self::Cancel(_) => "cancel",
+            Self::Daemon(_) => "daemon",
+        }
+    }
+}
+
+/// Arguments of `vai run`.
+#[derive(Debug, Args)]
+pub struct RunArgs {
     /// JSON Lines file of commands, one array of strings per line. Absent or `-`
     /// reads standard input.
     ///
@@ -96,7 +149,7 @@ impl Run {
     }
 }
 
-impl Cli {
+impl RunArgs {
     /// Where to read the commands: a path of `-`, like no path, is standard input.
     pub fn input(&self) -> Input<'_> {
         match self.input.as_deref() {
@@ -116,4 +169,173 @@ impl Cli {
             cancel: Cancel::new(),
         }
     }
+}
+
+/// The daemon's subcommands, parsed so their surface can be reviewed, and
+/// read once the daemon exists.
+pub mod planned {
+    #![expect(dead_code, reason = "read once the daemon exists")]
+
+    use super::*;
+
+    /// Arguments of `vai submit`.
+    #[derive(Debug, Args)]
+    pub struct Submit {
+        /// CPUs the job reserves from the shared budget.
+        #[arg(long, value_name = "N", default_value = "1")]
+        pub cpus: NonZeroU32,
+
+        /// Thread variables (`OMP_NUM_THREADS`, …): `auto` (= --cpus), a number, or `off`.
+        #[arg(long, value_name = "auto|N|off", default_value = "auto")]
+        pub threads: Threads,
+
+        /// Free text shown next to the job.
+        #[arg(long, value_name = "L")]
+        pub label: Option<String>,
+
+        /// The session that submits the job.
+        #[arg(long, value_name = "ID", env = "VAI_SESSION")]
+        pub session: Option<String>,
+
+        /// Submit every line of standard input as one job of this sweep.
+        #[arg(long, value_name = "NAME")]
+        pub sweep: Option<SweepName>,
+
+        /// Run at most N jobs of the sweep at once.
+        #[arg(long, value_name = "N", conflicts_with = "argv")]
+        pub max_running: Option<NonZeroUsize>,
+
+        /// The command, after `--`.
+        #[arg(
+            last = true,
+            value_name = "ARGV",
+            required_unless_present = "sweep",
+            conflicts_with = "sweep"
+        )]
+        pub argv: Vec<String>,
+    }
+
+    /// Arguments of `vai resubmit`.
+    #[derive(Debug, Args)]
+    pub struct Resubmit {
+        /// Jobs or sweeps: `<id>`, `<sweep>.<index>` or `<sweep>`.
+        #[arg(value_name = "TARGET", required_unless_present = "stale")]
+        pub targets: Vec<Target>,
+
+        /// Every stale job.
+        #[arg(long, conflicts_with = "targets")]
+        pub stale: bool,
+    }
+
+    /// Arguments of `vai ps`.
+    #[derive(Debug, Args)]
+    pub struct Ps {
+        /// Only this job or sweep.
+        #[arg(value_name = "TARGET")]
+        pub target: Option<Target>,
+
+        /// Jobs of every session, not only the caller's.
+        #[arg(long)]
+        pub all: bool,
+
+        /// Print JSON.
+        #[arg(long)]
+        pub json: bool,
+    }
+
+    /// Arguments of `vai show`.
+    #[derive(Debug, Args)]
+    pub struct Show {
+        /// The job.
+        #[arg(value_name = "TARGET")]
+        pub target: Target,
+    }
+
+    /// Arguments of `vai logs`.
+    #[derive(Debug, Args)]
+    pub struct Logs {
+        /// The job.
+        #[arg(value_name = "TARGET")]
+        pub target: Target,
+
+        /// Only the last N lines.
+        #[arg(long, value_name = "N")]
+        pub tail: Option<usize>,
+
+        /// Keep printing output as it is written.
+        #[arg(long)]
+        pub follow: bool,
+
+        /// Standard error instead of standard output.
+        #[arg(long)]
+        pub stderr: bool,
+    }
+
+    /// Arguments of `vai wait`.
+    #[derive(Debug, Args)]
+    pub struct Wait {
+        /// Jobs or sweeps: `<id>`, `<sweep>.<index>` or `<sweep>`.
+        #[arg(value_name = "TARGET", required = true)]
+        pub targets: Vec<Target>,
+
+        /// Return after this long even if jobs are still running: `90s`, `10m`, `2h`.
+        #[arg(long, value_name = "DURATION", value_parser = super::duration)]
+        pub timeout: Option<Duration>,
+
+        /// Print JSON.
+        #[arg(long)]
+        pub json: bool,
+    }
+
+    /// Jobs or sweeps to act on.
+    #[derive(Debug, Args)]
+    pub struct Targets {
+        /// Jobs or sweeps: `<id>`, `<sweep>.<index>` or `<sweep>`.
+        #[arg(value_name = "TARGET", required = true)]
+        pub targets: Vec<Target>,
+    }
+
+    /// Arguments of `vai daemon`.
+    #[derive(Debug, Args)]
+    pub struct Daemon {
+        /// Without one, run the daemon in the foreground.
+        #[command(subcommand)]
+        pub action: Option<DaemonAction>,
+    }
+
+    /// What `vai daemon` does.
+    #[derive(Debug, Subcommand)]
+    pub enum DaemonAction {
+        /// Start the daemon in the background.
+        Start,
+        /// Stop the daemon; refused while jobs run, unless --force.
+        Stop {
+            /// Cancel running jobs first.
+            #[arg(long)]
+            force: bool,
+        },
+        /// Stop and start the daemon.
+        Restart,
+        /// Say whether the daemon runs, and its version.
+        Status,
+    }
+}
+
+/// Parses `<number><unit>` with unit `s`, `m` or `h`, or plain seconds.
+fn duration(text: &str) -> Result<Duration, String> {
+    let invalid = || format!("`{text}` is not a duration such as `90s`, `10m` or `2h`");
+    let (number, scale) = match text.as_bytes().last() {
+        Some(b's') => (&text[..text.len() - 1], 1),
+        Some(b'm') => (&text[..text.len() - 1], 60),
+        Some(b'h') => (&text[..text.len() - 1], 3600),
+        _ => (text, 1),
+    };
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    let seconds: u64 = number.parse().map_err(|_| invalid())?;
+    seconds
+        .checked_mul(scale)
+        .map(Duration::from_secs)
+        .ok_or_else(invalid)
 }
