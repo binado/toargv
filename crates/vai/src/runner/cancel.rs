@@ -1,4 +1,4 @@
-//! Tracking and terminating the commands a parallel run has started.
+//! Cancelling a parallel run, and tracking the commands it has started.
 //!
 //! On unix each command leads its own process group, so a signal sent to the
 //! group reaches the grandchildren it started too. Elsewhere commands are
@@ -6,12 +6,11 @@
 
 use std::io;
 use std::process::{Child, Command};
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::pool::{Stop, lock};
+use super::pool::{Stop, lock};
 
 /// How long a terminated command may take to exit before it is killed.
 const GRACE: Duration = Duration::from_secs(5);
@@ -31,7 +30,7 @@ fn grace() -> Duration {
 }
 
 /// The process groups of one parallel run.
-pub struct Registry {
+pub(super) struct Registry {
     stop: Stop,
     state: Mutex<State>,
 }
@@ -54,7 +53,7 @@ impl State {
 }
 
 impl Registry {
-    pub fn new(stop: Stop) -> Self {
+    pub(super) fn new(stop: Stop) -> Self {
         Self {
             stop,
             state: Mutex::new(State::default()),
@@ -65,7 +64,7 @@ impl Registry {
     ///
     /// Pair it with [`Registry::reaped`] once the child has been waited for. A
     /// child that starts after an interrupt is killed at once.
-    pub fn spawn(&self, command: &mut Command) -> io::Result<Child> {
+    pub(super) fn spawn(&self, command: &mut Command) -> io::Result<Child> {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(command, 0);
         let child = command.spawn()?;
@@ -82,13 +81,13 @@ impl Registry {
 
     /// Notes that a child was waited for. Its group stays registered while a
     /// descendant is still alive.
-    pub fn reaped(&self) {
+    pub(super) fn reaped(&self) {
         lock(&self.state).prune();
     }
 
     /// Sends SIGTERM to every running group and starts the grace period.
     /// [`Registry::settle`] then enforces it.
-    pub fn terminate(&self) {
+    pub(super) fn terminate(&self) {
         let mut state = lock(&self.state);
         state.deadline = Some(Instant::now() + grace());
         for &pid in &state.groups {
@@ -99,7 +98,7 @@ impl Registry {
     /// After [`Registry::terminate`], waits until every group is gone and kills
     /// those still there when the grace period ends. Returns at once when no
     /// termination was started.
-    pub fn settle(&self) {
+    pub(super) fn settle(&self) {
         let Some(deadline) = lock(&self.state).deadline else {
             return;
         };
@@ -125,28 +124,11 @@ impl Registry {
     }
 
     /// Kills every running group at once.
-    pub fn kill_now(&self) {
+    pub(super) fn kill_now(&self) {
         for &pid in &lock(&self.state).groups {
             signal_group(pid, Signal::Kill);
         }
     }
-}
-
-/// Sets up the signal handler: the first SIGINT, SIGTERM or SIGHUP stops new
-/// commands and terminates running ones; the next one kills them and exits.
-pub fn install_signal_handler(stop: &Stop, registry: &Arc<Registry>) {
-    let stop = stop.clone();
-    let registry = Arc::clone(registry);
-    // Without the handler, a signal keeps its default effect of ending vai at once.
-    let _ = ctrlc::set_handler(move || {
-        if stop.interrupt() {
-            registry.kill_now();
-            std::process::exit(130);
-        }
-        registry.terminate();
-        let registry = Arc::clone(&registry);
-        thread::spawn(move || registry.settle());
-    });
 }
 
 #[derive(Clone, Copy)]
@@ -187,3 +169,62 @@ fn group_exists(_pid: u32) -> bool {
 
 #[cfg(not(unix))]
 fn signal_group(_pid: u32, _signal: Signal) {}
+
+/// A handle that ends a run from another thread, such as a signal handler's.
+///
+/// It is single-use: once cancelled, a run that shares it starts nothing and
+/// reports [`Outcome::Interrupted`](super::Outcome::Interrupted). Cancelling
+/// reaches only a parallel run; a sequential one leaves its commands attached
+/// to the terminal, which delivers its own signals.
+#[derive(Clone)]
+pub struct Cancel {
+    stop: Stop,
+    registry: Arc<Registry>,
+}
+
+impl std::fmt::Debug for Cancel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cancel")
+            .field("cancelled", &self.stop.is_interrupted())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for Cancel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Cancel {
+    /// Creates a handle that has not been cancelled.
+    pub fn new() -> Self {
+        let stop = Stop::new();
+        let registry = Arc::new(Registry::new(stop.clone()));
+        Self { stop, registry }
+    }
+
+    /// Stops new commands and asks running ones to end: SIGTERM to each
+    /// command's process group, then SIGKILL to what is left after a grace
+    /// period of five seconds. Returns at once; the run waits for the groups.
+    pub fn terminate(&self) {
+        self.stop.interrupt();
+        self.registry.terminate();
+        let registry = Arc::clone(&self.registry);
+        thread::spawn(move || registry.settle());
+    }
+
+    /// Stops new commands and kills running ones at once.
+    pub fn kill(&self) {
+        self.stop.interrupt();
+        self.registry.kill_now();
+    }
+
+    pub(super) fn stop(&self) -> &Stop {
+        &self.stop
+    }
+
+    pub(super) fn registry(&self) -> &Registry {
+        &self.registry
+    }
+}

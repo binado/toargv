@@ -1,11 +1,10 @@
-mod children;
 mod cli;
-mod exec;
+mod execute;
 mod failure;
 mod job;
-mod pool;
-mod render;
+mod runner;
 mod style;
+mod ui;
 
 use std::process::{self, ExitStatus};
 
@@ -14,21 +13,18 @@ use std::os::unix::process::ExitStatusExt;
 
 use clap::Parser;
 use cli::{Cli, Mode};
-use exec::Outcome;
+use execute::{Exit, INTERRUPTED, execute};
 use failure::Error;
-use render::{render_command, render_shell};
+use runner::{render_command, render_shell};
 use vai::{Expansion, Template, expand, load_config};
-
-/// The shell convention for termination by SIGINT.
-const INTERRUPTED: i32 = 130;
 
 fn main() {
     let cli = Cli::parse();
 
     match run(cli) {
-        Ok(Outcome::Success) => {}
-        Ok(Outcome::Failed(status)) => process::exit(exit_code(status)),
-        Ok(Outcome::Interrupted) => process::exit(INTERRUPTED),
+        Ok(Exit::Success) => {}
+        Ok(Exit::Failed(status)) => process::exit(exit_code(status)),
+        Ok(Exit::Interrupted) => process::exit(INTERRUPTED),
         Err(error) => {
             style::error(error);
             process::exit(1);
@@ -36,45 +32,36 @@ fn main() {
     }
 }
 
-fn run(cli: Cli) -> Result<Outcome, Error> {
+fn run(cli: Cli) -> Result<Exit, Error> {
     let value = cli.config.as_deref().map(load_config).transpose()?;
     let template = Template::parse(&cli.template).map_err(vai::Error::from)?;
-    let commands = expand(value.as_ref(), &template, cli.strategy.map(Into::into))?;
+    let expansions = expand(value.as_ref(), &template, cli.strategy.map(Into::into))?;
 
     match cli.mode() {
-        Mode::Check => Ok(Outcome::Success),
+        Mode::Check => Ok(Exit::Success),
         Mode::Print => {
             print_lines(
-                commands
+                expansions
                     .iter()
                     .map(|expansion| Ok(render_shell(expansion.words())?)),
             )?;
-            Ok(Outcome::Success)
+            Ok(Exit::Success)
         }
         Mode::Json => {
-            let argv: Vec<_> = commands.iter().map(Expansion::words).collect();
+            let argv: Vec<_> = expansions.iter().map(Expansion::words).collect();
             let json = serde_json::to_string(&argv).expect("argv strings serialize to JSON");
             println!("{json}");
-            Ok(Outcome::Success)
+            Ok(Exit::Success)
         }
         Mode::DryRun => {
             print_lines(
-                commands
+                expansions
                     .iter()
                     .map(|expansion| Ok(render_command(&job::command(expansion)?)?)),
             )?;
-            Ok(Outcome::Success)
+            Ok(Exit::Success)
         }
-        Mode::Exec(options) => match options.jobs {
-            Some(jobs) => exec::run_parallel(
-                &commands,
-                jobs,
-                options.keep_going,
-                options.progress,
-                options.log_dir.as_deref(),
-            ),
-            None => exec::run_sequential(&commands, &options),
-        },
+        Mode::Exec(exec) => execute(&expansions, exec),
     }
 }
 

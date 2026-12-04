@@ -1,20 +1,20 @@
 use thiserror::Error;
 
 use crate::job::MissingCommand;
-use crate::render::Unquotable;
+use crate::runner;
 
 /// Anything that stops `vai` from finishing its work.
 #[derive(Debug, Error)]
 pub enum Error {
-    /// Loading, parsing, lookup or expansion failed, or a command did not run.
+    /// Loading, parsing, lookup or expansion failed.
     #[error(transparent)]
-    Vai(#[from] vai::Error),
+    Template(#[from] vai::Error),
+
+    /// A command could not be run, or shown as shell syntax.
+    #[error(transparent)]
+    Exec(#[from] runner::Error),
 
     /// An expansion has no program.
     #[error(transparent)]
     MissingCommand(#[from] MissingCommand),
-
-    /// An argument cannot be printed as shell syntax.
-    #[error(transparent)]
-    Unquotable(#[from] Unquotable),
 }

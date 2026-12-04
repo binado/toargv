@@ -1,9 +1,15 @@
-#[path = "../src/render.rs"]
+#![allow(dead_code)] // the other variants belong to the runner, which this file includes only for rendering
+
+#[path = "../src/runner/error.rs"]
+mod error;
+#[path = "../src/runner/render.rs"]
 mod render;
+
+use error::Error;
 
 use std::process::Command;
 
-use render::{Unquotable, render_command, render_shell};
+use render::{render_command, render_shell};
 
 fn shell(arguments: &[&str]) -> String {
     let owned: Vec<String> = arguments.iter().map(|value| value.to_string()).collect();
@@ -40,7 +46,7 @@ fn shell_rendering_rejects_an_embedded_nul() {
 
     let error = render_shell(&arguments).unwrap_err();
 
-    assert!(matches!(&error, Unquotable(argument) if argument == "with\0nul"));
+    assert!(matches!(&error, Error::Unquotable(argument) if argument == "with\0nul"));
     assert!(error.to_string().contains(r"with\0nul"));
 }
 

@@ -46,26 +46,6 @@ pub enum Error {
     /// Placeholders could not be combined into commands.
     #[error(transparent)]
     Expand(#[from] ExpandError),
-
-    /// A child process could not be started.
-    #[error("failed to execute `{program}`: {source}")]
-    Execute {
-        /// Display form of the requested program.
-        program: String,
-        /// Underlying process-spawn error.
-        #[source]
-        source: io::Error,
-    },
-
-    /// A log file or directory for `--jobs` could not be written.
-    #[error("failed to write log `{path}`: {source}")]
-    Log {
-        /// Path that could not be written.
-        path: PathBuf,
-        /// Underlying filesystem error.
-        #[source]
-        source: io::Error,
-    },
 }
 
 /// A template word is not a valid mix of literals and placeholders.

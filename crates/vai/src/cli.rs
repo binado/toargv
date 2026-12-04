@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
 
+use crate::runner::{self, Cancel, Capture, Options};
+
 /// Parsed `vai` command-line arguments.
 #[derive(Debug, Parser)]
 #[command(
@@ -100,20 +102,16 @@ pub enum Mode {
     /// Render what [`Mode::Exec`] would execute as shell syntax.
     DryRun,
     /// Execute each command.
-    Exec(ExecOptions),
+    Exec(Exec),
 }
 
 /// How [`Mode::Exec`] runs the commands.
-#[derive(Clone, Debug, Default)]
-pub struct ExecOptions {
-    /// Run every command even after one fails.
-    pub keep_going: bool,
-    /// Run this many commands at once, with prefixed output.
-    pub jobs: Option<NonZeroUsize>,
+#[derive(Debug)]
+pub struct Exec {
+    /// What the runner does.
+    pub options: Options,
     /// Show spinners instead of streaming the output.
     pub progress: bool,
-    /// Directory that holds the per-run log directories; no logs without it.
-    pub log_dir: Option<PathBuf>,
 }
 
 impl Cli {
@@ -124,16 +122,34 @@ impl Cli {
         } else if self.dry_run {
             Mode::DryRun
         } else if self.exec {
-            Mode::Exec(ExecOptions {
-                keep_going: self.keep_going,
-                jobs: self.jobs,
-                progress: self.progress,
-                log_dir: self.log_dir.clone(),
-            })
+            Mode::Exec(self.exec_options())
         } else if self.json {
             Mode::Json
         } else {
             Mode::Print
+        }
+    }
+
+    fn exec_options(&self) -> Exec {
+        let mode = match self.jobs {
+            None => runner::Mode::Sequential,
+            Some(workers) => runner::Mode::Parallel {
+                workers,
+                capture: if self.progress {
+                    Capture::Log
+                } else {
+                    Capture::Lines
+                },
+                log_dir: self.log_dir.clone(),
+            },
+        };
+        Exec {
+            options: Options {
+                keep_going: self.keep_going,
+                mode,
+                cancel: Cancel::new(),
+            },
+            progress: self.progress,
         }
     }
 }
