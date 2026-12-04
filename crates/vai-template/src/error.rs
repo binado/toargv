@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use crate::pattern::PatternErrorKind;
 
-/// A configuration, template, expansion, or execution failure.
+/// A loading, template, lookup, or expansion failure.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -43,7 +43,7 @@ pub enum Error {
     #[error(transparent)]
     Lookup(#[from] LookupError),
 
-    /// Placeholders could not be combined into commands.
+    /// Placeholders could not be combined into expansions.
     #[error(transparent)]
     Expand(#[from] ExpandError),
 }
@@ -294,7 +294,7 @@ pub enum ExpandError {
         pattern: String,
     },
 
-    /// The command count of a `matrix` does not fit in memory.
+    /// The expansion count of a `matrix` does not fit in memory.
     #[error("`matrix` of {} is too large to expand", pattern_list(patterns))]
     MatrixTooLarge {
         /// Patterns, in template order.

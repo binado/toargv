@@ -83,7 +83,7 @@ fn key_pattern_error(pattern: &Pattern) -> Option<TemplateErrorKind> {
 }
 
 impl Template {
-    /// Parses a command template from words that have already been split.
+    /// Parses a template from words that have already been split.
     ///
     /// Each word stays one argument. `%{a,b}` is an inline list, read like the
     /// inside of a shell brace group; it needs two or more values and no glob

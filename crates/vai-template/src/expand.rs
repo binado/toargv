@@ -1,4 +1,4 @@
-//! Combines placeholder matches into commands.
+//! Combines placeholder matches into expansions.
 //!
 //! Lookup finds the matches of one pattern. This module decides which
 //! patterns vary and how several varying ones line up.
@@ -35,7 +35,8 @@ pub enum Strategy {
 ///
 /// # Errors
 ///
-/// Returns a lookup error when a placeholder does not select scalars, and an
+/// Returns a lookup error when a placeholder matches nothing or matches
+/// something that is not a scalar or has a separator in a key, and an
 /// [`ExpandError`] when a `file:` placeholder has no file, the patterns are
 /// too large to match together, several varying placeholders cannot be
 /// combined, or there are too many expansions to hold in memory.
@@ -124,7 +125,7 @@ impl Slot<'_> {
     }
 }
 
-/// For each command, the match chosen in every varying slot as
+/// For each expansion, the match chosen in every varying slot as
 /// `(slot, match index)`. A slot a row does not name is a constant, so it
 /// uses its only match.
 type Row = Vec<(usize, usize)>;

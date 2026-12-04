@@ -30,13 +30,13 @@ assert_eq!(rows[3].words(), ["cargo", "test", "--target", "x86_64"]);
 - `%{file:pattern}` selects scalars from a document with a glob, in file order
 - `%{a,b}` is an inline list, with nested brace groups
 - `|key` renders the captured key or index instead of the value
-- `loop` pairs varying placeholders by captured keys, `matrix` crosses them
+- `loop` pairs varying placeholders by captured keys (inline lists by position), `matrix` crosses them
 - Each expansion reports what varies, for labelling
 - `load_config` reads TOML or JSON into one ordered `serde_json::Value`
 
 ## Caveats
 
-The crate knows nothing about processes: it returns words, not commands. Pair it with [`vai-exec`](../vai-exec) or any runner. The placeholder syntax is specified in the [vai README](../../README.md).
+The crate knows nothing about processes: it returns words, not commands. Pair it with [`vai-exec`](https://github.com/binado/vai/tree/main/crates/vai-exec) or any runner. The placeholder syntax is specified in the [vai README](https://github.com/binado/vai#readme).
 
 ## License
 

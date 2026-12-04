@@ -68,20 +68,23 @@ enables `toml`) gates `load_config`; the rest builds without it. Modules:
 Running commands and reporting what happens, through `run(jobs, &Options, &dyn Observer)`:
 
 - **`Job`**, **`Event`** (`Started`, `Output`, `Finished`), **`Observer`** (a blanket
-  impl covers `Fn(Event) + Sync`), **`Options`** (`keep_going`, `Mode`, `Cancel`),
-  **`Mode`** (`Sequential`, `Parallel { workers, capture, log_dir }`), **`Capture`**
+  impl covers `Fn(Event) + Sync`), **`Options`** (`keep_going`, `Mode`),
+  **`Mode`** (`Sequential`, `Parallel { workers, capture, log_dir, cancel }`), **`Capture`**
   (`Lines` pipes output into `Output` events; `Log` writes to the log file or null),
   and **`Report`** (`outcome`, `finished`, `run_dir`). `Output` never fires in
   `Sequential`. It does no printing, signal handling or `process::exit`.
-- **`cancel`** — `Cancel` and the private `Registry` of running children. On unix each
-  child leads its own process group (`process_group(0)`). `terminate()` sends SIGTERM
-  to every registered group, waits a fixed 5 s grace period (`VAI_GRACE_MS` overrides
-  it for tests), then SIGKILLs; `kill()` SIGKILLs at once. A group stays registered
-  until it is empty, since a grandchild can outlive its leader. It signals groups with
-  `nix::killpg`, so the crate has no `unsafe`. `Sequential` does not use it: it
-  inherits the terminal.
-- **`pool`** — `run_pool` drains a queue on N scoped threads; `Stop` is the shared
-  two-level flag (`request`: start nothing new; `interrupt`: also end what runs).
+- **`cancel`** — `Cancel` and the private `Registry` of running children and its
+  interrupt flag, which never resets. On unix each child leads its own process group
+  (`process_group(0)`). `terminate()` returns at once: it sends SIGTERM to every
+  registered group, and after a 5 s grace period (only the test-only `VAI_GRACE_MS`
+  changes it) SIGKILLs what is left; `kill()` SIGKILLs at once. A group stays
+  registered until it is empty, since a grandchild can outlive its leader. It signals
+  groups with `nix::killpg`; the crate is `#![forbid(unsafe_code)]`. It lives in
+  `Mode::Parallel`: `Sequential` inherits the terminal. A failure without
+  `keep_going` stops only its own run, through a flag local to that run, so a
+  `Cancel` is reusable until it is cancelled.
+- **`pool`** — `run_pool` drains a queue on N scoped threads while a `stopped`
+  predicate is false.
 - **`render`** — `render_shell` and `render_command`, quoting with `shlex::try_quote`.
 - **`logs`** — the timestamped run directory (`jiff`) and log files.
 - **`Error`** — `Execute`, `Log`, `Unquotable`.
@@ -129,7 +132,7 @@ Expansion ──▶ Job                       job::job (CLI)
 | Template | words → `Template` (`Template::parse`; a body goes through `Pattern::parse`) | `TemplateError` |
 | Lookup | the template's patterns against one `Value` (`find_all`) | `LookupError` |
 | Combine | slots and `Strategy` → `Vec<Expansion>` (`expand`) | `ExpandError` |
-| Process | `Expansion` → `Job` (CLI) | `MissingCommand` |
+| Process | `Expansion` → `Job` (CLI) | `MissingCommand`, `Unquotable` |
 
 Everything downstream of loading operates on `serde_json::Value`, including TOML
 input: `load.rs` converts TOML into JSON values (datetimes become strings,
@@ -256,14 +259,16 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
   workers in `std::thread::scope`. Each child has stdin closed and stdout/stderr
   piped; two reader threads per child emit `Output` events, which the CLI's `Stream` observer writes as `[label] line` under one shared lock,
   stdout lines to stdout and stderr lines to stderr, so lines never split each
-  other and the readers end at EOF. The label is `job::label`: the captures of
+  other (a line over 64 KiB arrives in pieces) and the readers end at EOF. The label is `job::label`: the captures of
   the row's varying axes (each joined with `/`) or a list axis's value, axes joined with `,` without
   repeats; no varying axis means no label and no prefix. Logs are opt-in: only with
   `--log-dir` or `VAI_LOG_DIR` (both clap) does `Cli::mode` pass a directory, and each
-  command's raw, unprefixed lines are also teed to `<dir>/<UTC stamp>/<NNN>.log`.
-  There is no default log directory. At the end one `✗ <line> (<status>)` per failed
-  command goes to stderr. The `ctrlc` handler (with its `termination` feature) lives in the CLI and is only installed in this mode:
-  it calls `Cancel::terminate`, and `Cancel::kill` plus exit 130 on a second signal; `run` then reports `Outcome::Interrupted` (exit 130). Execution still never goes
+  command's raw, unprefixed lines are also teed to `<dir>/<UTC stamp>/<n>.log`
+  (`n` from 1, zero-padded to the width of the job count; the stamp gains `-2`, `-3`
+  on a clash). There is no default log directory. At the end one `✗ <line> (<status>)`,
+  or `✗ <line>: <error>` when it could not run, per failed command goes to stderr. The `ctrlc` handler (with its `termination` feature) lives in the CLI and is only installed in this mode:
+  the first signal calls `Cancel::terminate`, and `run` then reports `Outcome::Interrupted`
+  (exit 130); a second calls `Cancel::kill` and exits 130 at once. Execution still never goes
   through a shell. `--progress` is the other, exclusive presentation: an indicatif
   `MultiProgress` on stderr (plain `✓`/`✗` lines when hidden) and no streaming, so
   the bars never share the screen with output. Output goes to the log files, or to
@@ -277,7 +282,9 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
 `--exec` runs the `Command` that `-n` prints (`render_command`), so the two cannot
 drift apart. The `--exec` echo is that same rendered line, written to stderr in bold
 (`console` disables styling when stderr is not a terminal or `NO_COLOR` is set).
-`run` renders every command before spawning the first. Default printing renders `Expansion::words`, including a blank line when the
+`run` renders every command before spawning the first. `Command` hides a NUL byte
+from rendering, so `job::job` renders the words with `render_shell` first: a NUL
+value fails `-n` and `--exec` before anything runs. Default printing renders `Expansion::words`, including a blank line when the
 template is empty. Render every line before writing any, so a later unquotable
 argument leaves stdout empty.
 
