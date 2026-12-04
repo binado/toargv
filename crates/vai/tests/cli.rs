@@ -879,6 +879,32 @@ fn jobs_stops_starting_commands_after_a_failure() {
 
 #[cfg(unix)]
 #[test]
+fn jobs_stop_when_a_failed_command_exits_while_its_output_is_still_open() {
+    // The first command exits at once, but a background sleep keeps its
+    // output open for three seconds. The second frees its worker after one.
+    let (directory, config) =
+        fixture("script = [\"sleep 3 & exit 4\", \"sleep 1\", \"touch third\"]\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "--jobs",
+            "2",
+            "--",
+            "sh",
+            "-c",
+            "%{script/*}",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert!(!directory.path().join("third").exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn jobs_with_keep_going_runs_everything() {
     let (directory, config) =
         fixture("script = [\"touch a; exit 3\", \"touch b; exit 5\", \"touch c\"]\n");
@@ -974,6 +1000,48 @@ fn jobs_logs_hold_raw_unprefixed_lines() {
         fs::read_to_string(run.join("1.log")).unwrap(),
         "$ echo 'hi a'\nhi a\n"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_split_a_long_line_on_screen_and_keep_it_whole_in_the_log() {
+    let (directory, config) = fixture("[name]\na = \"a\"\nb = \"b\"\n");
+    let script = "head -c 200000 /dev/zero | tr '\\0' $0";
+
+    let output = vai_logged(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "-j",
+            "1",
+            "--",
+            "sh",
+            "-c",
+            script,
+            "%{name/*}",
+        ],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    let out = lines(&output.stdout);
+    assert_eq!(
+        out.len(),
+        8,
+        "{:?}",
+        out.iter().map(String::len).collect::<Vec<_>>()
+    );
+    let joined: String = out
+        .iter()
+        .filter_map(|line| line.strip_prefix("[a] "))
+        .collect();
+    assert_eq!(joined, "a".repeat(200_000));
+    let [run] = &run_dirs(directory.path())[..] else {
+        panic!("expected one run directory");
+    };
+    let log = fs::read_to_string(run.join("1.log")).unwrap();
+    let (_, body) = log.split_once('\n').unwrap();
+    assert_eq!(body, "a".repeat(200_000));
 }
 
 #[cfg(unix)]

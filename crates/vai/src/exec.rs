@@ -136,10 +136,13 @@ pub fn run_parallel(
                     let Some(job) = lock(&queue).next() else {
                         break;
                     };
-                    let done = job.run(&ui);
-                    if !keep_going && done.failed() {
-                        stop.store(true, Ordering::SeqCst);
-                    }
+                    let stop_if = |failed: bool| {
+                        if failed && !keep_going {
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                    };
+                    let done = job.run(&ui, &|status| stop_if(!status.success()));
+                    stop_if(done.failed());
                     lock(&finished).push(done);
                 }
             });
@@ -192,6 +195,10 @@ enum Stream {
     Stderr,
 }
 
+/// The most bytes buffered for one line. A longer line is written in pieces:
+/// the log gets them back to back, our streams get one prefixed line each.
+const MAX_LINE: u64 = 64 * 1024;
+
 /// Where a command's lines go: our streams under one lock, and its log file.
 struct Sink<'a> {
     output: &'a Mutex<()>,
@@ -231,7 +238,7 @@ impl Sink<'_> {
         let mut line = Vec::new();
         loop {
             line.clear();
-            match reader.read_until(b'\n', &mut line) {
+            match (&mut reader).take(MAX_LINE).read_until(b'\n', &mut line) {
                 Ok(0) | Err(_) => break,
                 Ok(_) => self.write(stream, &line),
             }
@@ -248,9 +255,10 @@ enum Ui {
 }
 
 impl Job {
-    fn run(mut self, ui: &Ui) -> Finished {
+    /// Runs the command. `on_exit` may hear its status before this returns.
+    fn run(mut self, ui: &Ui, on_exit: &dyn Fn(&ExitStatus)) -> Finished {
         let result = match ui {
-            Ui::Stream(output) => self.stream(output),
+            Ui::Stream(output) => self.stream(output, on_exit),
             Ui::Progress(view) => {
                 let bar = view.start(&self.line);
                 let started = Instant::now();
@@ -310,7 +318,14 @@ impl Job {
             .map_err(|source| spawn_error(&self.command, source))
     }
 
-    fn stream(&mut self, output: &Mutex<()>) -> Result<ExitStatus, Error> {
+    /// Streams both outputs until they close, which a background process that
+    /// inherited them can delay past the child's exit; `on_exit` hears the
+    /// status as soon as the child exits.
+    fn stream(
+        &mut self,
+        output: &Mutex<()>,
+        on_exit: &dyn Fn(&ExitStatus),
+    ) -> Result<ExitStatus, Error> {
         let sink = Sink {
             output,
             prefix: self.label.as_ref().map(|label| format!("[{label}] ")),
@@ -331,7 +346,11 @@ impl Job {
         let status = thread::scope(|scope| {
             scope.spawn(|| sink.pump(Stream::Stdout, stdout));
             scope.spawn(|| sink.pump(Stream::Stderr, stderr));
-            child.wait()
+            let status = child.wait();
+            if let Ok(status) = &status {
+                on_exit(status);
+            }
+            status
         });
         status.map_err(|source| spawn_error(&self.command, source))
     }
