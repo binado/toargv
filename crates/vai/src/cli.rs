@@ -10,6 +10,7 @@ use vai::Format;
 #[command(
     name = "vai",
     version,
+    styles = crate::style::help(),
     about = "Turn a TOML or JSON file into commands",
     override_usage = "vai <CONFIG> [--format <FORMAT>] \
         [--json | --check | --exec [-n] [--keep-going] [-j <N> [--log-dir <DIR>]]] [-s <STRATEGY>] [-- <TEMPLATE>...]"
