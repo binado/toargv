@@ -779,9 +779,11 @@ dependencies = [
  "console",
  "ctrlc",
  "indicatif",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
+ "vai-daemon",
  "vai-exec",
  "vai-proto",
 ]
