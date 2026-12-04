@@ -1,5 +1,6 @@
 mod cli;
 mod exec;
+mod pool;
 
 use std::process::{self, Command, ExitStatus};
 
