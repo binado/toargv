@@ -16,10 +16,6 @@ run = "cargo clippy --workspace --all-targets --all-features -- -D warnings"
 [tasks.test]
 run = "cargo test --workspace --all-features"
 
-[tasks.test-minimal]
-description = "Test vai-template without its default features"
-run = "cargo test -p vai-template --no-default-features"
-
 [tasks.build]
 run = "cargo build --workspace --all-features"
 
@@ -35,7 +31,6 @@ run = [
     { task = "format-check" },
     { task = "lint" },
     { task = "test" },
-    { task = "test-minimal" },
     { task = "build" },
     { task = "doc" },
 ]

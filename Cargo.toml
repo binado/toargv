@@ -1,9 +1,9 @@
 [workspace]
-members = ["crates/vai", "crates/vai-template", "crates/vai-exec"]
+members = ["crates/vai", "crates/vai-exec"]
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"

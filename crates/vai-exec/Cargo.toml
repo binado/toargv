@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/vai-exec"
 readme = "README.md"
-keywords = ["process", "parallel", "command", "shell", "logs"]
+keywords = ["process", "parallel", "command", "runner", "logs"]
 categories = ["os", "concurrency"]
 exclude = ["AGENTS.md", "CLAUDE.md"]
 

@@ -1,13 +1,10 @@
-//! `-j`: run the expansions and show what happens.
+//! Run the commands and show what happens.
 
-use std::process::ExitStatus;
+use std::process::{Command, ExitStatus};
 use std::thread;
 use std::time::Duration;
 
-use vai_template::Expansion;
-
 use crate::error::Error;
-use crate::job;
 use crate::style;
 use crate::ui::{self, Progress, Stream};
 use vai_exec::{Finished, Observer, Outcome};
@@ -30,15 +27,15 @@ pub enum Exit {
     Interrupted,
 }
 
-/// Runs each expansion as a command, up to the requested number at once.
+/// Runs the commands, up to the requested number at once. Without commands
+/// nothing happens: no warning, no log directory.
 ///
 /// Output is grouped per command and written when it finishes, or with `--progress`
 /// replaced by a spinner per command.
-pub fn execute(expansions: &[Expansion], run: crate::cli::Run) -> Result<Exit, Error> {
-    let commands = expansions
-        .iter()
-        .map(job::command)
-        .collect::<Result<Vec<_>, _>>()?;
+pub fn execute(commands: Vec<Command>, run: crate::cli::Run) -> Result<Exit, Error> {
+    if commands.is_empty() {
+        return Ok(Exit::Success);
+    }
     let progress = run.progress();
 
     install_signal_handler(run.cancel());

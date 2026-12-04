@@ -1,25 +1,26 @@
 mod cli;
 mod error;
 mod execute;
-mod job;
+mod input;
 mod style;
 mod ui;
 
+use std::io::{self, Read};
 use std::process::{self, ExitStatus};
 
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 
-use cli::{Cli, Mode};
+use clap::Parser;
+
+use cli::{Cli, Input};
 use error::Error;
 use execute::{Exit, INTERRUPTED, execute};
-use vai_exec::{render_command, render_shell};
-use vai_template::{Expander, Expansion, Template, load_config};
 
 fn main() {
-    let cli = Cli::parse_args();
+    let cli = Cli::parse();
 
-    match run(cli) {
+    match run(&cli) {
         Ok(Exit::Success) => {}
         Ok(Exit::Failed(status)) => process::exit(exit_code(status)),
         Ok(Exit::Interrupted) => process::exit(INTERRUPTED),
@@ -30,49 +31,27 @@ fn main() {
     }
 }
 
-fn run(cli: Cli) -> Result<Exit, Error> {
-    let value = cli.config.as_deref().map(load_config).transpose()?;
-    let template = Template::parse(&cli.template).map_err(vai_template::Error::from)?;
-    let expansions = Expander::new(&template)
-        .source(value.as_ref())
-        .strategy(cli.strategy.map(Into::into))
-        .expand()?;
-
-    match cli.mode() {
-        Mode::Check => Ok(Exit::Success),
-        Mode::Print => {
-            print_lines(
-                expansions
-                    .iter()
-                    .map(|expansion| Ok(render_shell(expansion.words())?)),
-            )?;
-            Ok(Exit::Success)
-        }
-        Mode::Json => {
-            let argv: Vec<_> = expansions.iter().map(Expansion::words).collect();
-            let json = serde_json::to_string(&argv).expect("argv strings serialize to JSON");
-            println!("{json}");
-            Ok(Exit::Success)
-        }
-        Mode::DryRun => {
-            print_lines(
-                expansions
-                    .iter()
-                    .map(|expansion| Ok(render_command(&job::command(expansion)?)?)),
-            )?;
-            Ok(Exit::Success)
-        }
-        Mode::Run(run) => execute(&expansions, run),
-    }
+fn run(cli: &Cli) -> Result<Exit, Error> {
+    let commands = input::parse(&read(cli.input())?)?;
+    execute(commands, cli.mode())
 }
 
-/// Renders every line before writing any, so a later failure leaves stdout empty.
-fn print_lines(lines: impl Iterator<Item = Result<String, Error>>) -> Result<(), Error> {
-    let lines = lines.collect::<Result<Vec<_>, _>>()?;
-    for line in lines {
-        println!("{line}");
+/// Reads the whole command list, so every line is checked before anything runs.
+fn read(input: Input<'_>) -> Result<Vec<u8>, Error> {
+    match input {
+        Input::Stdin => {
+            let mut bytes = Vec::new();
+            io::stdin()
+                .lock()
+                .read_to_end(&mut bytes)
+                .map_err(Error::ReadStdin)?;
+            Ok(bytes)
+        }
+        Input::File(path) => std::fs::read(path).map_err(|source| Error::ReadFile {
+            path: path.to_owned(),
+            source,
+        }),
     }
-    Ok(())
 }
 
 fn exit_code(status: ExitStatus) -> i32 {
