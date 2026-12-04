@@ -684,7 +684,7 @@ fn a_globstar_capture_is_the_spanned_path() {
         "b": {"t": "tb"}
     });
     assert_eq!(
-        commands(value.clone(), &["%{v:**/t}"]),
+        commands(value.clone(), &["%{**/t}"]),
         lines(&[&["ta"], &["tax"], &["tb"]])
     );
     // Loop pairs by the spanned path, so `a/x` only pairs with `a/x`.
@@ -730,7 +730,7 @@ fn key_and_value_selectors_share_an_axis_in_file_order() {
         "profiles": {"gnu": "dev", "musl": "release"}
     });
     let builds = [
-        "%{k:builds/*/target}=%{v:builds/*/target}",
+        "%{builds/*/target|key}=%{builds/*/target}",
         "%{builds/*/target}",
     ];
     assert_eq!(
@@ -759,27 +759,27 @@ fn key_selectors_render_array_indices_and_constant_object_keys() {
     assert_eq!(
         commands(
             json!({"items": ["apple", "pear"], "labels": {"only": true}}),
-            &["%{k:items/*}:%{items/*}", "%{k:labels/{only,other}}"]
+            &["%{items/*|key}:%{items/*}", "%{labels/{only,other}|key}"]
         ),
         lines(&[&["0:apple", "only"], &["1:pear", "only"]])
     );
 }
 
 #[test]
-fn escaped_prefixes_are_literal_keys() {
+fn an_escaped_bar_is_a_literal_key() {
     assert_eq!(
         commands(
-            json!({"k:name": "key", "v:name": "value", "name": "plain"}),
-            &[r"%{k\:name}", r"%{v\:name}", "%{v:name}"]
+            json!({"a|key": "bar", "k:name": "colon"}),
+            &[r"%{a\|key}", "%{k:name}"]
         ),
-        lines(&[&["key", "value", "plain"]])
+        lines(&[&["bar", "colon"]])
     );
 }
 
 #[test]
 fn key_selectors_require_scalar_terminal_values() {
     assert_eq!(
-        lookup_error(json!({"items": {"a": {}}}), &["%{k:items/*}"]).kind,
+        lookup_error(json!({"items": {"a": {}}}), &["%{items/*|key}"]).kind,
         LookupErrorKind::NotScalar(Found::Object {
             len: 0,
             first_key: None
@@ -830,25 +830,25 @@ fn other_colons_are_ordinary_key_characters() {
 fn value_selectors_keep_globstar_and_many_wildcards() {
     let value = json!({"a": {"b": {"target": "t1"}}});
     assert_eq!(
-        commands(value.clone(), &["%{v:**/target}"]),
+        commands(value.clone(), &["%{**/target}"]),
         lines(&[&["t1"]])
     );
-    assert_eq!(commands(value, &["%{v:*/*/target}"]), lines(&[&["t1"]]));
+    assert_eq!(commands(value, &["%{*/*/target}"]), lines(&[&["t1"]]));
 }
 
 #[test]
 fn key_selectors_render_the_whole_matched_key() {
     let value = json!({"out": {"lib-b": 1, "bin-a": 2, "lib-a": 3}});
     assert_eq!(
-        commands(value.clone(), &["%{k:out/lib-*}"]),
+        commands(value.clone(), &["%{out/lib-*|key}"]),
         lines(&[&["lib-b"], &["lib-a"]])
     );
     assert_eq!(
-        commands(value.clone(), &["%{k:out/?ib-b}"]),
+        commands(value.clone(), &["%{out/?ib-b|key}"]),
         lines(&[&["lib-b"]])
     );
     assert_eq!(
-        commands(value, &["%{k:out/[bl]*-a}"]),
+        commands(value, &["%{out/[bl]*-a|key}"]),
         lines(&[&["bin-a"], &["lib-a"]])
     );
 }
@@ -860,7 +860,7 @@ fn key_alternations_follow_file_order() {
         "gnu": {"target": "x86"}
     }});
     assert_eq!(
-        commands(value, &["%{k:builds/{gnu,musl}/target}"]),
+        commands(value, &["%{builds/{gnu,musl}/target|key}"]),
         lines(&[&["musl"], &["gnu"]])
     );
 }
@@ -869,7 +869,7 @@ fn key_alternations_follow_file_order() {
 fn key_selectors_do_not_form_their_own_axis() {
     let value = json!({"a": {"x": "1", "y": "2"}, "b": {"x": "3", "z": "4"}});
     assert!(matches!(
-        expand_error(value, &["%{k:a/*}", "%{b/*}"], Some(Strategy::Loop)),
+        expand_error(value, &["%{a/*|key}", "%{b/*}"], Some(Strategy::Loop)),
         ExpandError::LoopMismatch { .. }
     ));
 }
@@ -877,7 +877,7 @@ fn key_selectors_do_not_form_their_own_axis() {
 #[test]
 fn keys_with_dots_and_spaces_are_one_argument() {
     assert_eq!(
-        commands(json!({"m": {"a.b c": "v", "d": "w"}}), &["%{k:m/*}"]),
+        commands(json!({"m": {"a.b c": "v", "d": "w"}}), &["%{m/*|key}"]),
         lines(&[&["a.b c"], &["d"]])
     );
 }
@@ -941,7 +941,7 @@ fn a_zero_level_globstar_and_an_empty_key_are_different_captures() {
 #[test]
 fn a_key_selector_renders_an_empty_key() {
     assert_eq!(
-        commands(json!({"": "x", "y": "z"}), &["%{k:*}"]),
+        commands(json!({"": "x", "y": "z"}), &["%{*|key}"]),
         lines(&[&[""], &["y"]])
     );
 }

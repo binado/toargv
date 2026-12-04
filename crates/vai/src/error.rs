@@ -99,16 +99,19 @@ pub enum TemplateErrorKind {
     /// The placeholder body is not a valid pattern.
     #[error("{0}")]
     Pattern(PatternErrorKind),
-    /// A `k:` pattern names a single key, so it has no segment to capture.
-    /// Use `%{v:...}` or the literal key.
-    #[error("`k:` needs a wildcard segment to capture; a literal path already names its key")]
+    /// The text after an unescaped `|` is not `key`.
+    #[error("unknown modifier `|{0}`: the only modifier is `|key`; write a literal `|` as `\\|`")]
+    UnknownModifier(String),
+    /// A `|key` pattern names a single key, so it has no segment to capture.
+    /// Drop `|key` or write the literal key.
+    #[error("`|key` needs a wildcard segment to capture; a literal path already names its key")]
     KeyPatternWithoutWildcard,
-    /// A `k:` pattern has several segments that capture. Split it into one
+    /// A `|key` pattern has several segments that capture. Split it into one
     /// placeholder for each.
-    #[error("`k:` needs exactly one wildcard segment, found several")]
+    #[error("`|key` needs exactly one wildcard segment, found several")]
     KeyPatternWithManyWildcards,
-    /// A `k:` pattern contains `**`, which spans several keys.
-    #[error("`k:` cannot use `**`, which spans several keys")]
+    /// A `|key` pattern contains `**`, which spans several keys.
+    #[error("`|key` cannot use `**`, which spans several keys")]
     KeyPatternWithGlobStar,
 }
 

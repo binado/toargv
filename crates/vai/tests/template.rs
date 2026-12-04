@@ -96,19 +96,52 @@ fn an_empty_word_list_is_an_empty_template() {
 #[test]
 fn key_selectors_reject_patterns_without_exactly_one_wildcard() {
     for (word, kind) in [
-        ("é%{k:name}", TemplateErrorKind::KeyPatternWithoutWildcard),
-        ("é%{k:a/b}", TemplateErrorKind::KeyPatternWithoutWildcard),
-        ("é%{k:*/?}", TemplateErrorKind::KeyPatternWithManyWildcards),
-        ("é%{k:**/name}", TemplateErrorKind::KeyPatternWithGlobStar),
-        ("é%{k:*/**/name}", TemplateErrorKind::KeyPatternWithGlobStar),
+        ("é%{name|key}", TemplateErrorKind::KeyPatternWithoutWildcard),
+        ("é%{a/b|key}", TemplateErrorKind::KeyPatternWithoutWildcard),
+        (
+            "é%{*/?|key}",
+            TemplateErrorKind::KeyPatternWithManyWildcards,
+        ),
+        ("é%{**/name|key}", TemplateErrorKind::KeyPatternWithGlobStar),
+        (
+            "é%{*/**/name|key}",
+            TemplateErrorKind::KeyPatternWithGlobStar,
+        ),
     ] {
-        assert_eq!(parse_error(&["echo", word]), (1, 6, kind), "{word}");
+        assert_eq!(parse_error(&["echo", word]), (1, 4, kind), "{word}");
     }
 }
 
 #[test]
 fn value_selectors_accept_globstar_and_many_wildcards() {
-    assert!(Template::parse(["%{v:**/target}", "%{v:*/*}"]).is_ok());
+    assert!(Template::parse(["%{**/target}", "%{*/*}"]).is_ok());
+}
+
+#[test]
+fn only_key_is_a_modifier() {
+    for (word, offset, modifier) in [
+        ("%{a|value}", 4, "value"),
+        ("%{a|}", 4, ""),
+        ("é%{*|key|key}", 6, "key|key"),
+        ("%{*|KEY}", 4, "KEY"),
+    ] {
+        assert_eq!(
+            parse_error(&[word]),
+            (
+                0,
+                offset,
+                TemplateErrorKind::UnknownModifier(modifier.to_owned())
+            ),
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn bars_that_are_escaped_or_nested_stay_in_the_pattern() {
+    for word in [r"%{a\|key}", "%{{a,b|key}}", "%{[|]}", "%{x/{a,[|]}|key}"] {
+        assert!(Template::parse([word]).is_ok(), "{word}");
+    }
 }
 
 #[test]
@@ -119,17 +152,17 @@ fn other_colons_stay_in_the_pattern() {
 }
 
 #[test]
-fn pattern_error_offsets_include_selector_prefixes() {
+fn pattern_error_offsets_ignore_the_modifier() {
     assert_eq!(
-        parse_error(&["echo", "é%{v:é//x}"]),
-        pattern(1, 9, PatternErrorKind::EmptySegment)
+        parse_error(&["echo", "é%{é//x|key}"]),
+        pattern(1, 7, PatternErrorKind::EmptySegment)
     );
     assert_eq!(
-        parse_error(&["%{k:}"]),
-        pattern(0, 4, PatternErrorKind::EmptyPattern)
+        parse_error(&["%{|key}"]),
+        pattern(0, 2, PatternErrorKind::EmptyPattern)
     );
     assert_eq!(
-        parse_error(&["é%{k:**/x/**}"]),
-        pattern(0, 11, PatternErrorKind::ManyGlobStars)
+        parse_error(&["é%{**/x/**|key}"]),
+        pattern(0, 9, PatternErrorKind::ManyGlobStars)
     );
 }
