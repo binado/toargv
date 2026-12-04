@@ -61,10 +61,6 @@ pub enum Error {
         source: io::Error,
     },
 
-    /// No default log directory exists on this system.
-    #[error("cannot determine a log directory: pass --log-dir or set VAI_LOG_DIR")]
-    NoLogDir,
-
     /// A log file or directory for `--jobs` could not be written.
     #[error("failed to write log `{path}`: {source}")]
     Log {

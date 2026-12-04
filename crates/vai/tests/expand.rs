@@ -970,3 +970,52 @@ fn patterns_too_large_to_match_together_are_an_expand_error() {
     assert_eq!(patterns.len(), 8);
     assert!(patterns[0].starts_with("k0/[!a]"));
 }
+
+fn labels(
+    value: serde_json::Value,
+    words: &[&str],
+    strategy: Option<Strategy>,
+) -> Vec<Option<String>> {
+    let template = Template::parse(words).unwrap();
+    expand(&value, &template, strategy)
+        .unwrap()
+        .iter()
+        .map(|command| command.label().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn label_is_the_capture_of_a_single_axis() {
+    let value = json!({"hello": {"zz": "World", "aa": "Brazil"}});
+
+    assert_eq!(
+        labels(value, &["echo", "%{hello/*}"], None),
+        [Some("zz".to_owned()), Some("aa".to_owned())]
+    );
+}
+
+#[test]
+fn label_is_absent_without_a_varying_axis() {
+    assert_eq!(labels(json!({"a": "x"}), &["echo", "%{a}"], None), [None]);
+    assert_eq!(labels(json!({"a": "x"}), &["echo"], None), [None]);
+}
+
+#[test]
+fn label_of_a_loop_drops_repeated_captures() {
+    let value = json!({"a": {"gnu": "x", "msvc": "y"}, "b": {"gnu": "p", "msvc": "q"}});
+
+    assert_eq!(
+        labels(value, &["%{a/*}", "%{b/*}"], Some(Strategy::Loop)),
+        [Some("gnu".to_owned()), Some("msvc".to_owned())]
+    );
+}
+
+#[test]
+fn label_of_a_matrix_joins_the_axes_with_commas() {
+    let value = json!({"a": {"x": "1", "y": "2"}, "b": {"p": "3", "q": "4"}});
+
+    assert_eq!(
+        labels(value, &["%{a/*}", "%{b/*}"], Some(Strategy::Matrix)),
+        ["x,p", "x,q", "y,p", "y,q"].map(|label| Some(label.to_owned()))
+    );
+}

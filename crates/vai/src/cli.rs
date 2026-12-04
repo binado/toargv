@@ -35,7 +35,7 @@ pub struct Cli {
     pub exec: bool,
 
     /// Print the expanded commands as a JSON array of argument arrays.
-    #[arg(long, conflicts_with_all = ["check", "exec", "dry_run", "keep_going", "jobs"])]
+    #[arg(long, conflicts_with_all = ["check", "exec", "dry_run", "keep_going", "jobs", "progress"])]
     pub json: bool,
 
     /// Print the --exec commands instead of running them.
@@ -46,7 +46,7 @@ pub struct Cli {
     #[arg(long, requires = "exec", conflicts_with = "check")]
     pub keep_going: bool,
 
-    /// Run up to N commands at once, logging each one's output to a file.
+    /// Run up to N commands at once, prefixing each output line with its label.
     #[arg(
         short = 'j',
         long,
@@ -56,7 +56,13 @@ pub struct Cli {
     )]
     pub jobs: Option<NonZeroUsize>,
 
-    /// Directory for --jobs run logs [default: vai/logs in the state directory].
+    /// Show a spinner per command instead of streaming output (--jobs only).
+    ///
+    /// Output is not shown: it goes to the logs given by --log-dir, else it is discarded.
+    #[arg(long, short = 'p', requires = "jobs", conflicts_with = "check")]
+    pub progress: bool,
+
+    /// Also write each command's raw output under this directory (--jobs only).
     ///
     /// Only used with --jobs; otherwise ignored, so the environment variable
     /// never makes an unrelated invocation fail.
@@ -106,9 +112,11 @@ pub enum Mode {
 pub struct ExecOptions {
     /// Run every command even after one fails.
     pub keep_going: bool,
-    /// Run this many commands at once, with output captured to log files.
+    /// Run this many commands at once, with prefixed output.
     pub jobs: Option<NonZeroUsize>,
-    /// Directory that holds the per-run log directories, when given.
+    /// Show spinners instead of streaming the output.
+    pub progress: bool,
+    /// Directory that holds the per-run log directories; no logs without it.
     pub log_dir: Option<PathBuf>,
 }
 
@@ -123,6 +131,7 @@ impl Cli {
             Mode::Exec(ExecOptions {
                 keep_going: self.keep_going,
                 jobs: self.jobs,
+                progress: self.progress,
                 log_dir: self.log_dir.clone(),
             })
         } else if self.json {

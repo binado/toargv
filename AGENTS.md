@@ -153,7 +153,7 @@ the crate exhaustive. Public error types are `#[non_exhaustive]`.
 One flat command, no subcommands (`cli.rs`):
 
 ```text
-vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going] [-j N [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
+vai <CONFIG> [--format toml|json] [--check | --exec [-n] [--keep-going] [-j N [--progress] [--log-dir DIR]]] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
 `last = true` is the clap boundary. The first `--` ends vai's options. A later `--`
@@ -180,16 +180,23 @@ flag conflicting with `--exec` must also conflict with `--dry-run`.
   each argument as one argument, and `exec` spawns it directly. Spaces and
   metacharacters remain inside their argv entries. Unix signal termination maps to
   `128 + signal`.
-- **Parallel mode (`--jobs`) captures output to files.** `exec::run_parallel` runs
-  workers in `std::thread::scope`, each child with stdin closed and stdout/stderr on
-  one log file under `<log dir>/<UTC stamp>/`, so there are no pipes to drain. The
-  log directory is `--log-dir`, else `VAI_LOG_DIR` (both clap), else
-  `exec::default_log_dir` (`dirs::state_dir`, then `dirs::data_local_dir`;
-  `Error::NoLogDir` when neither exists). `main` resolves it and passes it to
-  `run_parallel`. The live view is an indicatif `MultiProgress` on stderr; when it
-  is hidden (no terminal) a plain line is printed per finished command. A `ctrlc` handler, only
-  installed in this mode, stops new commands and yields `Outcome::Interrupted`
-  (exit 130). Execution still never goes through a shell.
+- **Parallel mode (`--jobs`) streams prefixed output.** `exec::run_parallel` runs
+  workers in `std::thread::scope`. Each child has stdin closed and stdout/stderr
+  piped; two reader threads per child write `[label] line` under one shared lock,
+  stdout lines to stdout and stderr lines to stderr, so lines never split each
+  other and the readers end at EOF. The label is `Cmd::label()`: the captures of
+  the row's varying axes (each joined with `/`), axes joined with `,` without
+  repeats; no varying axis means no label and no prefix. Logs are opt-in: only with
+  `--log-dir` or `VAI_LOG_DIR` (both clap) does `main` pass a directory, and each
+  command's raw, unprefixed lines are also teed to `<dir>/<UTC stamp>/<NNN>.log`.
+  There is no default log directory. At the end one `✗ <line> (<status>)` per failed
+  command goes to stderr. A `ctrlc` handler, only installed in this mode, stops new
+  commands and yields `Outcome::Interrupted` (exit 130). Execution still never goes
+  through a shell. `--progress` is the other, exclusive presentation: an indicatif
+  `MultiProgress` on stderr (plain `✓`/`✗` lines when hidden) and no streaming, so
+  the bars never share the screen with output. Output goes to the log files, or to
+  null with a start-up warning when no log directory is set; failed logs get their
+  tail repeated, and a hint follows when output was discarded.
 - **Printing is deliberately shell syntax.** `render_shell` quotes each argument with
   `shlex::try_quote`. Use only the `try_*` API; deprecated plain quoting APIs have
   security issues. Per-argument quoting lets `Error::Unquotable` identify values
