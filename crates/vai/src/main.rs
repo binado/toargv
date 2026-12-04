@@ -15,7 +15,7 @@ use cli::{Cli, Mode};
 use error::Error;
 use execute::{Exit, INTERRUPTED, execute};
 use vai_exec::{render_command, render_shell};
-use vai_template::{Expansion, Template, expand, load_config};
+use vai_template::{Expander, Expansion, Template, load_config};
 
 fn main() {
     let cli = Cli::parse();
@@ -34,7 +34,10 @@ fn main() {
 fn run(cli: Cli) -> Result<Exit, Error> {
     let value = cli.config.as_deref().map(load_config).transpose()?;
     let template = Template::parse(&cli.template).map_err(vai_template::Error::from)?;
-    let expansions = expand(value.as_ref(), &template, cli.strategy.map(Into::into))?;
+    let expansions = Expander::new(&template)
+        .source(value.as_ref())
+        .strategy(cli.strategy.map(Into::into))
+        .expand()?;
 
     match cli.mode() {
         Mode::Check => Ok(Exit::Success),

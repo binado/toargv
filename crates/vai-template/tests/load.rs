@@ -4,12 +4,12 @@ use std::fs;
 use std::path::Path;
 
 use tempfile::tempdir;
-use vai_template::{Error, Expansion, Template, expand, load_config};
+use vai_template::{Error, Expander, Expansion, Template, load_config};
 
 fn expand_file(path: &Path, words: &[&str]) -> Vec<Expansion> {
     let value = load_config(path).unwrap();
     let template = Template::parse(words).unwrap();
-    expand(Some(&value), &template, None).unwrap()
+    Expander::new(&template).source(&value).expand().unwrap()
 }
 
 #[test]

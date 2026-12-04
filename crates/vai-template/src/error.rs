@@ -287,9 +287,9 @@ pub enum ExpandError {
         patterns: Vec<String>,
     },
 
-    /// A placeholder selects from the file, and none was given.
+    /// A placeholder selects from the source, and none was given.
     #[error("`%{{{pattern}}}` selects from the file, but no file was given: pass CONFIG")]
-    MissingFile {
+    MissingSource {
         /// The first such placeholder, as written.
         pattern: String,
     },

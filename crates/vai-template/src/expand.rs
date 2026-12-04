@@ -22,40 +22,80 @@ pub enum Strategy {
     Matrix,
 }
 
-/// Expands `template` against the optional file `value` into one [`Expansion`]
-/// per combination.
+/// Expands a [`Template`] into one [`Expansion`] per combination.
 ///
 /// A placeholder with two or more values is a varying axis; one value is a
 /// constant. Zero or one axis produce the expansions directly. With two or more,
-/// `strategy` selects [`Strategy::Loop`] or [`Strategy::Matrix`]. A strategy
-/// passed with fewer axes does not change the result. Under
-/// [`Strategy::Loop`], the first varying `file:` pattern sets the row order,
-/// other patterns pair with it by captured keys, and inline lists pair by
-/// position.
-///
-/// # Errors
-///
-/// Returns a lookup error when a placeholder matches nothing or matches
-/// something that is not a scalar or has a separator in a key, and an
-/// [`ExpandError`] when a `file:` placeholder has no file, the patterns are
-/// too large to match together, several varying placeholders cannot be
-/// combined, or there are too many expansions to hold in memory.
+/// the [strategy](Expander::strategy) selects [`Strategy::Loop`] or
+/// [`Strategy::Matrix`]. A strategy set with fewer axes does not change the
+/// result. Under [`Strategy::Loop`], the first varying `file:` pattern sets the
+/// row order, other patterns pair with it by captured keys, and inline lists
+/// pair by position.
 ///
 /// # Examples
 ///
 /// ```
 /// use serde_json::json;
-/// use vai_template::{Strategy, Template, expand};
+/// use vai_template::{Expander, Strategy, Template};
 ///
 /// let value = json!({"target": {"zz": "wasm32", "aa": "x86_64"}});
 /// let template = Template::parse(["cargo", "%{build,test}", "--target", "%{file:target/*}"])?;
-/// let expansions = expand(Some(&value), &template, Some(Strategy::Matrix))?;
+/// let expansions = Expander::new(&template)
+///     .source(&value)
+///     .strategy(Strategy::Matrix)
+///     .expand()?;
 ///
 /// assert_eq!(expansions[0].words(), ["cargo", "build", "--target", "wasm32"]);
 /// assert_eq!(expansions[3].words(), ["cargo", "test", "--target", "x86_64"]);
 /// # Ok::<(), vai_template::Error>(())
 /// ```
-pub fn expand(
+#[derive(Clone, Copy, Debug)]
+pub struct Expander<'a> {
+    template: &'a Template,
+    source: Option<&'a Value>,
+    strategy: Option<Strategy>,
+}
+
+impl<'a> Expander<'a> {
+    /// Starts an expansion of `template` with no source and no strategy.
+    #[must_use]
+    pub fn new(template: &'a Template) -> Self {
+        Self {
+            template,
+            source: None,
+            strategy: None,
+        }
+    }
+
+    /// Sets the document that `file:` placeholders select from.
+    #[must_use]
+    pub fn source(mut self, source: impl Into<Option<&'a Value>>) -> Self {
+        self.source = source.into();
+        self
+    }
+
+    /// Sets how two or more varying placeholders combine.
+    #[must_use]
+    pub fn strategy(mut self, strategy: impl Into<Option<Strategy>>) -> Self {
+        self.strategy = strategy.into();
+        self
+    }
+
+    /// Expands the template.
+    ///
+    /// # Errors
+    ///
+    /// Returns a lookup error when a placeholder matches nothing or matches
+    /// something that is not a scalar or has a separator in a key, and an
+    /// [`ExpandError`] when a `file:` placeholder has no source, the patterns
+    /// are too large to match together, several varying placeholders cannot be
+    /// combined, or there are too many expansions to hold in memory.
+    pub fn expand(self) -> Result<Vec<Expansion>, Error> {
+        expand(self.source, self.template, self.strategy)
+    }
+}
+
+fn expand(
     value: Option<&Value>,
     template: &Template,
     strategy: Option<Strategy>,
@@ -86,7 +126,7 @@ pub fn expand(
     }
     if let Some(first) = named.first() {
         let Some(value) = value else {
-            return Err(ExpandError::MissingFile {
+            return Err(ExpandError::MissingSource {
                 pattern: first.written.clone(),
             }
             .into());
