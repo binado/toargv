@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/vai-proto"
+readme = "README.md"
 keywords = ["scheduler", "jobs", "protocol", "jsonl"]
 categories = ["encoding"]
 exclude = ["AGENTS.md", "CLAUDE.md"]
