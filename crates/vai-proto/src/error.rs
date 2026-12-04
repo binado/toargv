@@ -1,0 +1,26 @@
+use thiserror::Error;
+
+/// A value that does not parse as the type it was meant for.
+#[derive(Debug, Error, Clone, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ParseError {
+    /// Not a job id.
+    #[error("`{0}` is not a job id")]
+    JobId(String),
+
+    /// Not a job id, `<sweep>.<index>` or a sweep name.
+    #[error("`{0}` is not a job id, `<sweep>.<index>` or a sweep name")]
+    Target(String),
+
+    /// Not a sweep name.
+    #[error("`{0}` is not a sweep name: use letters, digits, `-` and `_`, and not only digits")]
+    SweepName(String),
+
+    /// Not a thread setting.
+    #[error("`{0}` is not `auto`, `off` or a positive number of threads")]
+    Threads(String),
+
+    /// An argv without a program.
+    #[error("a command needs at least a program")]
+    EmptyArgv,
+}
