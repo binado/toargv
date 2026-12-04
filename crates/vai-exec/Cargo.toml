@@ -10,6 +10,7 @@ documentation = "https://docs.rs/vai-exec"
 readme = "README.md"
 keywords = ["process", "parallel", "command", "shell", "logs"]
 categories = ["os", "concurrency"]
+exclude = ["AGENTS.md", "CLAUDE.md"]
 
 [dependencies]
 jiff = { version = "0.2", default-features = false, features = ["std"] }
