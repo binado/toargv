@@ -1,17 +1,16 @@
-//! Turn a TOML or JSON value, and inline lists, into commands.
+//! Expand placeholders over a TOML or JSON value and inline lists.
 //!
-//! [`load_config`] reads the optional document. [`Template::parse`] reads the command
-//! shape from words that follow `--`. [`expand()`] resolves placeholders and
-//! returns one [`Cmd`] per command. A `Cmd` becomes the process to run, or the
-//! line to print with [`render_shell`] and [`render_command`].
+//! [`load_config`] reads the optional document. [`Template::parse`] reads the
+//! template from its words. [`expand()`] resolves placeholders and returns one
+//! [`Expansion`] per combination of values.
 #![warn(missing_docs)]
 
-/// The process built from an expanded template.
-pub mod command;
-/// Errors returned by loading, expansion, and rendering.
+/// Errors returned by loading and expansion.
 pub mod error;
 /// Placeholder combination.
 pub mod expand;
+/// One expanded template.
+pub mod expansion;
 mod list;
 /// Configuration loading.
 pub mod load;
@@ -21,41 +20,8 @@ pub mod pattern;
 /// Finding placeholders in template words.
 pub mod template;
 
-use std::borrow::Cow;
-use std::process::Command;
-
-pub use command::Cmd;
 pub use error::Error;
 pub use expand::{Strategy, expand};
+pub use expansion::Expansion;
 pub use load::load_config;
 pub use template::Template;
-
-/// Renders an argument vector as shell syntax that preserves argument
-/// boundaries.
-///
-/// Returns [`Error::Unquotable`] if an argument contains a value, such as NUL,
-/// that cannot be represented safely.
-pub fn render_shell(arguments: &[String]) -> Result<String, Error> {
-    arguments
-        .iter()
-        .map(|argument| {
-            shlex::try_quote(argument)
-                .map(Cow::into_owned)
-                .map_err(|_| Error::Unquotable(argument.clone()))
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(|parts| parts.join(" "))
-}
-
-/// Renders the program and arguments of a command as shell syntax, which is
-/// what the process would run.
-///
-/// Returns [`Error::Unquotable`] under the same conditions as [`render_shell`].
-/// Arguments that are not valid UTF-8 are converted lossily.
-pub fn render_command(command: &Command) -> Result<String, Error> {
-    let argv: Vec<String> = std::iter::once(command.get_program())
-        .chain(command.get_args())
-        .map(|argument| argument.to_string_lossy().into_owned())
-        .collect();
-    render_shell(&argv)
-}

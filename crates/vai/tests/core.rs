@@ -1,16 +1,10 @@
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use tempfile::tempdir;
-use vai::{Cmd, Error, Strategy, Template, expand, load_config, render_command, render_shell};
+use vai::{Error, Expansion, Template, expand, load_config};
 
-fn shell(arguments: &[&str]) -> String {
-    let owned: Vec<String> = arguments.iter().map(|value| value.to_string()).collect();
-    render_shell(&owned).unwrap()
-}
-
-fn expand_file(path: &Path, words: &[&str]) -> Vec<Cmd> {
+fn expand_file(path: &Path, words: &[&str]) -> Vec<Expansion> {
     let value = load_config(path).unwrap();
     let template = Template::parse(words).unwrap();
     expand(Some(&value), &template, None).unwrap()
@@ -24,7 +18,7 @@ fn loads_a_datetime_into_a_command() {
 
     let command = expand_file(&path, &["echo", "%{file:when}"]);
 
-    assert_eq!(command[0].argv(), ["echo", "2026-08-13"]);
+    assert_eq!(command[0].words(), ["echo", "2026-08-13"]);
 }
 
 #[test]
@@ -37,7 +31,10 @@ fn preserves_key_order_in_both_formats() {
 
     for path in [toml_path, json_path] {
         let commands = expand_file(&path, &["%{file:opts/*}"]);
-        let values: Vec<_> = commands.into_iter().map(|command| command.argv()).collect();
+        let values: Vec<_> = commands
+            .into_iter()
+            .map(|command| command.words().to_vec())
+            .collect();
         assert_eq!(values, [["1"], ["2"], ["3"]]);
     }
 }
@@ -53,7 +50,10 @@ fn nested_toml_tables_keep_file_order() {
     .unwrap();
 
     let commands = expand_file(&path, &["%{file:target/*/name}"]);
-    let values: Vec<_> = commands.into_iter().map(|command| command.argv()).collect();
+    let values: Vec<_> = commands
+        .into_iter()
+        .map(|command| command.words().to_vec())
+        .collect();
 
     assert_eq!(values, [["wasm"], ["gnu"], ["msvc"]]);
 }
@@ -136,40 +136,6 @@ fn loads_json_and_normalizes_toml_datetimes() {
 }
 
 #[test]
-fn shell_rendering_leaves_safe_tokens_unquoted() {
-    assert_eq!(
-        shell(&["--seed", "42", "path/to/file.txt"]),
-        "--seed 42 path/to/file.txt"
-    );
-}
-
-#[test]
-fn shell_rendering_quotes_empty_and_unsafe_arguments() {
-    assert_eq!(shell(&[""]), "''");
-    assert_eq!(shell(&["two words"]), "'two words'");
-    assert_eq!(shell(&["$HOME"]), "'$HOME'");
-    assert_eq!(shell(&["it's"]), r#""it's""#);
-    assert_eq!(shell(&["line\nbreak"]), "'line\nbreak'");
-}
-
-/// An argument needing both quoting styles is spliced, relying on adjacent
-/// quoted segments concatenating into one shell word.
-#[test]
-fn shell_rendering_splices_mixed_quoting_styles() {
-    assert_eq!(shell(&["it's $HOME"]), r#""it's "'$HOME'"#);
-}
-
-#[test]
-fn shell_rendering_rejects_an_embedded_nul() {
-    let arguments = vec!["safe".to_string(), "with\0nul".to_string()];
-
-    let error = render_shell(&arguments).unwrap_err();
-
-    assert!(matches!(&error, Error::Unquotable(argument) if argument == "with\0nul"));
-    assert!(error.to_string().contains(r"with\0nul"));
-}
-
-#[test]
 fn rejects_unknown_config_extensions() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("config.yaml");
@@ -181,39 +147,4 @@ fn rejects_unknown_config_extensions() {
             .to_string()
             .contains(".toml")
     );
-}
-
-#[test]
-fn a_command_splits_off_the_program_and_renders_what_it_would_run() {
-    let value = load_config_from("name = \"a b\"\n");
-    let command = expand(
-        Some(&value),
-        &Template::parse(["prog", "sub", "%{file:name}"]).unwrap(),
-        Some(Strategy::Loop),
-    )
-    .unwrap()
-    .pop()
-    .unwrap();
-
-    assert_eq!(command.program(), Some("prog"));
-    assert_eq!(command.args(), ["sub", "a b"]);
-    assert_eq!(command.argv(), ["prog", "sub", "a b"]);
-
-    let process = Command::try_from(&command).unwrap();
-    assert_eq!(argv(&process), ["prog", "sub", "a b"]);
-    assert_eq!(render_command(&process).unwrap(), "prog sub 'a b'");
-}
-
-fn load_config_from(source: &str) -> serde_json::Value {
-    let directory = tempdir().unwrap();
-    let path = directory.path().join("params.toml");
-    fs::write(&path, source).unwrap();
-    load_config(&path).unwrap()
-}
-
-fn argv(command: &Command) -> Vec<&str> {
-    std::iter::once(command.get_program())
-        .chain(command.get_args())
-        .map(|argument| argument.to_str().unwrap())
-        .collect()
 }

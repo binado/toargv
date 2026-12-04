@@ -833,6 +833,62 @@ fn jobs_keep_each_stream_on_its_own_stream() {
 
 #[cfg(unix)]
 #[test]
+fn jobs_label_a_matrix_with_its_axes_joined_by_commas() {
+    let (directory, config) = fixture("[a]\nx = \"1\"\ny = \"2\"\n\n[b]\np = \"3\"\nq = \"4\"\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "-j",
+            "1",
+            "-s",
+            "matrix",
+            "--",
+            "echo",
+            "%{file:a/*}",
+            "%{file:b/*}",
+        ],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        lines(&output.stdout),
+        ["[x,p] 1 3", "[x,q] 1 4", "[y,p] 2 3", "[y,q] 2 4"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn jobs_label_an_inline_list_by_its_value() {
+    let (directory, config) = fixture("[t]\nlinux = \"l\"\nmac = \"m\"\n");
+
+    let output = vai_in(
+        directory.path(),
+        &[
+            &config,
+            "--exec",
+            "-j",
+            "1",
+            "-s",
+            "loop",
+            "--",
+            "echo",
+            "%{fast,slow}",
+            "%{file:t/*}",
+        ],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        lines(&output.stdout),
+        ["[fast,linux] fast l", "[slow,mac] slow m"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn jobs_label_a_loop_over_equal_captures_once() {
     let (directory, config) =
         fixture("[a]\ngnu = \"x\"\nmsvc = \"y\"\n\n[b]\ngnu = \"p\"\nmsvc = \"q\"\n");

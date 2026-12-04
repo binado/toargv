@@ -8,8 +8,12 @@ fn argv(
     strategy: Option<Strategy>,
 ) -> Result<Vec<Vec<String>>, Error> {
     let template = Template::parse(words).unwrap();
-    expand(Some(&value), &template, strategy)
-        .map(|commands| commands.into_iter().map(|command| command.argv()).collect())
+    expand(Some(&value), &template, strategy).map(|commands| {
+        commands
+            .into_iter()
+            .map(|command| command.words().to_vec())
+            .collect()
+    })
 }
 
 fn commands(value: serde_json::Value, words: &[&str]) -> Vec<Vec<String>> {
@@ -169,24 +173,19 @@ fn a_star_can_change_the_program() {
     )
     .unwrap();
 
-    assert_eq!(commands[0].program(), Some("echo"));
-    assert_eq!(commands[1].program(), Some("printf"));
-    assert_eq!(commands[0].args(), ["run"]);
+    assert_eq!(commands[0].words(), ["echo", "run"]);
+    assert_eq!(commands[1].words(), ["printf", "run"]);
 }
 
 #[test]
-fn an_empty_template_has_no_program() {
+fn an_empty_template_has_no_words() {
     let command = expand(None, &Template::parse(Vec::<&str>::new()).unwrap(), None)
         .unwrap()
         .pop()
         .unwrap();
 
-    assert_eq!(command.program(), None);
-    assert_eq!(command.argv(), Vec::<String>::new());
-    assert!(matches!(
-        std::process::Command::try_from(command),
-        Err(vai::error::MissingCommand)
-    ));
+    assert!(command.words().is_empty());
+    assert!(command.varying().is_empty());
 }
 
 #[test]
@@ -1015,66 +1014,95 @@ fn patterns_too_large_to_match_together_are_an_expand_error() {
     assert!(patterns[0].starts_with("file:k0/[!a]"));
 }
 
-fn labels(
+fn varying(
     value: serde_json::Value,
     words: &[&str],
     strategy: Option<Strategy>,
-) -> Vec<Option<String>> {
+) -> Vec<Vec<Vec<String>>> {
     let template = Template::parse(words).unwrap();
     expand(Some(&value), &template, strategy)
         .unwrap()
         .iter()
-        .map(|command| command.label().map(str::to_owned))
+        .map(|expansion| expansion.varying().to_vec())
+        .collect()
+}
+
+fn axes(rows: &[&[&[&str]]]) -> Vec<Vec<Vec<String>>> {
+    rows.iter()
+        .map(|row| {
+            row.iter()
+                .map(|axis| axis.iter().map(|part| (*part).to_owned()).collect())
+                .collect()
+        })
         .collect()
 }
 
 #[test]
-fn label_is_the_capture_of_a_single_axis() {
+fn varying_is_the_capture_of_a_single_axis() {
     let value = json!({"hello": {"zz": "World", "aa": "Brazil"}});
 
     assert_eq!(
-        labels(value, &["echo", "%{file:hello/*}"], None),
-        [Some("zz".to_owned()), Some("aa".to_owned())]
+        varying(value, &["echo", "%{file:hello/*}"], None),
+        axes(&[&[&["zz"]], &[&["aa"]]])
     );
 }
 
 #[test]
-fn label_is_absent_without_a_varying_axis() {
+fn varying_is_empty_without_a_varying_axis() {
     assert_eq!(
-        labels(json!({"a": "x"}), &["echo", "%{file:a}"], None),
-        [None]
+        varying(json!({"a": "x"}), &["echo", "%{file:a}"], None),
+        axes(&[&[]])
     );
-    assert_eq!(labels(json!({"a": "x"}), &["echo"], None), [None]);
+    assert_eq!(varying(json!({"a": "x"}), &["echo"], None), axes(&[&[]]));
 }
 
 #[test]
-fn label_of_a_loop_drops_repeated_captures() {
+fn varying_of_a_loop_has_one_entry_for_each_axis() {
     let value = json!({"a": {"gnu": "x", "msvc": "y"}, "b": {"gnu": "p", "msvc": "q"}});
 
     assert_eq!(
-        labels(value, &["%{file:a/*}", "%{file:b/*}"], Some(Strategy::Loop)),
-        [Some("gnu".to_owned()), Some("msvc".to_owned())]
+        varying(value, &["%{file:a/*}", "%{file:b/*}"], Some(Strategy::Loop)),
+        axes(&[&[&["gnu"], &["gnu"]], &[&["msvc"], &["msvc"]]])
     );
 }
 
 #[test]
-fn label_of_a_matrix_joins_the_axes_with_commas() {
+fn varying_of_a_matrix_follows_template_order() {
     let value = json!({"a": {"x": "1", "y": "2"}, "b": {"p": "3", "q": "4"}});
 
     assert_eq!(
-        labels(
+        varying(
             value,
             &["%{file:a/*}", "%{file:b/*}"],
             Some(Strategy::Matrix)
         ),
-        ["x,p", "x,q", "y,p", "y,q"].map(|label| Some(label.to_owned()))
+        axes(&[
+            &[&["x"], &["p"]],
+            &[&["x"], &["q"]],
+            &[&["y"], &["p"]],
+            &[&["y"], &["q"]],
+        ])
+    );
+}
+
+#[test]
+fn varying_keeps_each_capture_of_a_multi_wildcard_pattern() {
+    let value = json!({"a": {"x": {"p": "1", "q": "2"}}});
+
+    assert_eq!(
+        varying(value, &["%{file:a/*/*}"], None),
+        axes(&[&[&["x", "p"]], &[&["x", "q"]]])
     );
 }
 
 fn without_file(words: &[&str], strategy: Option<Strategy>) -> Result<Vec<Vec<String>>, Error> {
     let template = Template::parse(words).unwrap();
-    expand(None, &template, strategy)
-        .map(|commands| commands.into_iter().map(|command| command.argv()).collect())
+    expand(None, &template, strategy).map(|commands| {
+        commands
+            .into_iter()
+            .map(|command| command.words().to_vec())
+            .collect()
+    })
 }
 
 #[test]
@@ -1161,13 +1189,13 @@ fn loop_pairs_lists_by_position_without_a_file_axis() {
 }
 
 #[test]
-fn a_list_value_is_its_own_label() {
+fn a_list_value_is_its_own_varying_entry() {
     assert_eq!(
-        labels(
+        varying(
             json!({"t": {"linux": 1, "mac": 2}}),
             &["%{fast,slow}", "%{file:t/*}"],
             Some(Strategy::Loop)
         ),
-        [Some("fast,linux".to_owned()), Some("slow,mac".to_owned())]
+        axes(&[&[&["fast"], &["linux"]], &[&["slow"], &["mac"]]])
     );
 }

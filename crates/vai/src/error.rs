@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use crate::pattern::PatternErrorKind;
 
-/// A configuration, template, expansion, rendering, or execution failure.
+/// A configuration, template, expansion, or execution failure.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -66,14 +66,6 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
-
-    /// Process execution was requested and the template names no program.
-    #[error(transparent)]
-    MissingCommand(#[from] MissingCommand),
-
-    /// An argument cannot be represented as safe shell syntax.
-    #[error("argument cannot be represented in shell syntax: {0:?}")]
-    Unquotable(String),
 }
 
 /// A template word is not a valid mix of literals and placeholders.
@@ -344,8 +336,3 @@ fn pattern_list(patterns: &[String]) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
-
-/// Process execution was requested for a command with no program.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
-#[error("no command to run: the template is empty")]
-pub struct MissingCommand;

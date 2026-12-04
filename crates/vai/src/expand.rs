@@ -8,8 +8,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::command::Cmd;
 use crate::error::{Error, ExpandError};
+use crate::expansion::Expansion;
 use crate::lookup::{Match, Matcher, Named};
 use crate::template::{Part, Placeholder, Selector, Template, Values};
 
@@ -22,11 +22,11 @@ pub enum Strategy {
     Matrix,
 }
 
-/// Expands `template` against the optional file `value` into one command per
-/// combination.
+/// Expands `template` against the optional file `value` into one [`Expansion`]
+/// per combination.
 ///
 /// A placeholder with two or more values is a varying axis; one value is a
-/// constant. Zero or one axis produce the commands directly. With two or more,
+/// constant. Zero or one axis produce the expansions directly. With two or more,
 /// `strategy` selects [`Strategy::Loop`] or [`Strategy::Matrix`]. A strategy
 /// passed with fewer axes does not change the result. Under
 /// [`Strategy::Loop`], the first varying `file:` pattern sets the row order,
@@ -38,7 +38,7 @@ pub enum Strategy {
 /// Returns a lookup error when a placeholder does not select scalars, and an
 /// [`ExpandError`] when a `file:` placeholder has no file, the patterns are
 /// too large to match together, several varying placeholders cannot be
-/// combined, or there are too many commands to hold in memory.
+/// combined, or there are too many expansions to hold in memory.
 ///
 /// # Examples
 ///
@@ -48,17 +48,17 @@ pub enum Strategy {
 ///
 /// let value = json!({"target": {"zz": "wasm32", "aa": "x86_64"}});
 /// let template = Template::parse(["cargo", "%{build,test}", "--target", "%{file:target/*}"])?;
-/// let commands = expand(Some(&value), &template, Some(Strategy::Matrix))?;
+/// let expansions = expand(Some(&value), &template, Some(Strategy::Matrix))?;
 ///
-/// assert_eq!(commands[0].argv(), ["cargo", "build", "--target", "wasm32"]);
-/// assert_eq!(commands[3].argv(), ["cargo", "test", "--target", "x86_64"]);
+/// assert_eq!(expansions[0].words(), ["cargo", "build", "--target", "wasm32"]);
+/// assert_eq!(expansions[3].words(), ["cargo", "test", "--target", "x86_64"]);
 /// # Ok::<(), vai::Error>(())
 /// ```
 pub fn expand(
     value: Option<&Value>,
     template: &Template,
     strategy: Option<Strategy>,
-) -> Result<Vec<Cmd>, Error> {
+) -> Result<Vec<Expansion>, Error> {
     let placeholders = template.placeholders();
     let mut found: Vec<Vec<Match>> = vec![Vec::new(); placeholders.len()];
     let mut slots = Vec::new();
@@ -249,8 +249,8 @@ fn matrix_axes(axes: &[(usize, &Slot)]) -> Result<Vec<Row>, ExpandError> {
     Ok(rows)
 }
 
-fn render(template: &Template, slots: &[Slot], row: &Row) -> Cmd {
-    let argv = template
+fn render(template: &Template, slots: &[Slot], row: &Row) -> Expansion {
+    let words = template
         .words()
         .iter()
         .map(|parts| {
@@ -273,32 +273,28 @@ fn render(template: &Template, slots: &[Slot], row: &Row) -> Cmd {
                 .collect::<String>()
         })
         .collect();
-    Cmd::from_argv(argv, label(slots, row))
+    Expansion::new(words, varying(slots, row))
 }
 
 /// The captures of the row's varying matches, or the value of a list, one
-/// entry per axis, repeats dropped.
-fn label(slots: &[Slot], row: &Row) -> Option<String> {
-    // Rows may list axes in any order; the label follows template order.
+/// entry per axis in template order.
+fn varying(slots: &[Slot], row: &Row) -> Vec<Vec<String>> {
+    // Rows may list axes in any order; the entries follow template order.
     let mut ordered: Vec<(usize, usize)> = row.clone();
     ordered.sort_unstable();
-    let mut parts: Vec<String> = Vec::with_capacity(row.len());
-    for (slot, index) in ordered {
-        let found = &slots[slot].matches[index];
-        let part = if slots[slot].is_list() {
-            found.value.clone()
-        } else {
-            found
-                .captures
-                .iter()
-                .map(|capture| capture.join("/"))
-                .collect::<Vec<_>>()
-                .join("/")
-        };
-        if !parts.contains(&part) {
-            parts.push(part);
-        }
-    }
-    let label = parts.join(",");
-    (!label.is_empty()).then_some(label)
+    ordered
+        .into_iter()
+        .map(|(slot, index)| {
+            let found = &slots[slot].matches[index];
+            if slots[slot].is_list() {
+                vec![found.value.clone()]
+            } else {
+                found
+                    .captures
+                    .iter()
+                    .map(|capture| capture.join("/"))
+                    .collect()
+            }
+        })
+        .collect()
 }

@@ -15,7 +15,10 @@ use console::Style;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use jiff::Timestamp;
 use std::sync::Arc;
-use vai::{Cmd, Error, render_command};
+use vai::{Error, Expansion};
+
+use crate::job;
+use crate::render::render_command;
 
 /// How a run of commands ended.
 #[derive(Debug)]
@@ -33,7 +36,10 @@ pub enum Outcome {
 /// Every command is built and rendered before the first one starts, so an
 /// empty template or an unquotable argument runs nothing. Each rendered line is
 /// written to standard error just before its command starts.
-pub fn run_sequential(commands: &[Cmd], options: &ExecOptions) -> Result<Outcome, Error> {
+pub fn run_sequential(
+    commands: &[Expansion],
+    options: &ExecOptions,
+) -> Result<Outcome, crate::failure::Error> {
     let prepared = prepare(commands)?;
     let echo = style::echo();
     let mut first_failure: Option<Result<ExitStatus, Error>> = None;
@@ -47,7 +53,7 @@ pub fn run_sequential(commands: &[Cmd], options: &ExecOptions) -> Result<Outcome
             Err(source) => Err(spawn_error(&command, source)),
         };
         if !options.keep_going {
-            return failure.map(Outcome::Failed);
+            return Ok(failure.map(Outcome::Failed)?);
         }
         if let (Err(error), Some(_)) = (&failure, &first_failure) {
             // A later spawn error is not returned, so report it here.
@@ -58,15 +64,15 @@ pub fn run_sequential(commands: &[Cmd], options: &ExecOptions) -> Result<Outcome
 
     match first_failure {
         None => Ok(Outcome::Success),
-        Some(failure) => failure.map(Outcome::Failed),
+        Some(failure) => Ok(failure.map(Outcome::Failed)?),
     }
 }
 
-fn prepare(commands: &[Cmd]) -> Result<Vec<(Command, String)>, Error> {
+fn prepare(commands: &[Expansion]) -> Result<Vec<(Command, String)>, crate::failure::Error> {
     commands
         .iter()
-        .map(|cmd| {
-            let command = Command::try_from(cmd)?;
+        .map(|expansion| {
+            let command = job::command(expansion)?;
             let line = render_command(&command)?;
             Ok((command, line))
         })
@@ -96,12 +102,12 @@ fn spawn_error(command: &Command, source: io::Error) -> Error {
 /// instead, and each command's output goes to its log, or is discarded when
 /// there is no `log_dir`.
 pub fn run_parallel(
-    commands: &[Cmd],
+    commands: &[Expansion],
     workers: NonZeroUsize,
     keep_going: bool,
     progress: bool,
     log_dir: Option<&Path>,
-) -> Result<Outcome, Error> {
+) -> Result<Outcome, crate::failure::Error> {
     let prepared = prepare(commands)?;
     let run_dir = log_dir.map(create_run_dir).transpose()?;
     if progress && run_dir.is_none() {
@@ -119,7 +125,7 @@ pub fn run_parallel(
                 log: run_dir
                     .as_ref()
                     .map(|dir| dir.join(format!("{:0width$}.log", index + 1))),
-                label: cmd.label().map(str::to_owned),
+                label: job::label(cmd),
                 command,
                 line,
             });
@@ -161,7 +167,7 @@ pub fn run_parallel(
     }
     match finished.into_iter().find(Finished::failed) {
         None => Ok(Outcome::Success),
-        Some(Finished { result, .. }) => result.map(Outcome::Failed),
+        Some(Finished { result, .. }) => Ok(result.map(Outcome::Failed)?),
     }
 }
 
