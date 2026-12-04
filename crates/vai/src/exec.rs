@@ -7,10 +7,12 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::children::{Registry, install_signal_handler};
 use crate::cli::ExecOptions;
 use crate::pool::{Stop, lock, run_pool};
 use console::Style;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
+use std::sync::Arc;
 use vai::{Cmd, Error, render_command};
 
 /// How a run of commands ended.
@@ -20,7 +22,7 @@ pub enum Outcome {
     Success,
     /// A command exited unsuccessfully; this is the first such status.
     Failed(ExitStatus),
-    /// The run was interrupted with Ctrl-C.
+    /// The run was interrupted by Ctrl-C, SIGTERM or SIGHUP.
     Interrupted,
 }
 
@@ -84,8 +86,9 @@ fn spawn_error(command: &Command, source: io::Error) -> Error {
 /// `<log_dir>/<UTC time>/<NNN>.log`, one file per command, whose first line is
 /// the rendered command. Standard input is closed for every command. Without
 /// `keep_going`, the first failure stops new commands from starting and running
-/// ones are left to finish. "First" is completion order. Ctrl-C does the same
-/// and returns [`Outcome::Interrupted`].
+/// ones are left to finish. "First" is completion order. Ctrl-C, SIGTERM and
+/// SIGHUP terminate the running commands' process groups (SIGTERM, then SIGKILL
+/// after a grace period) and return [`Outcome::Interrupted`].
 ///
 /// With `progress`, nothing is streamed. A spinner per command is shown
 /// instead, and each command's output goes to its log, or is discarded when
@@ -120,7 +123,8 @@ pub fn run_parallel(
             });
 
     let stop = Stop::new();
-    install_interrupt_handler(&stop);
+    let registry = Arc::new(Registry::new(stop.clone()));
+    install_signal_handler(&stop, &registry);
 
     let ui = if progress {
         Ui::Progress(Box::new(View::new()))
@@ -133,7 +137,7 @@ pub fn run_parallel(
                 stop.request();
             }
         };
-        let done = job.run(&ui, &|status| stop_if(!status.success()));
+        let done = job.run(&ui, &registry, &|status| stop_if(!status.success()));
         stop_if(done.failed());
         done
     });
@@ -244,13 +248,13 @@ enum Ui {
 
 impl Job {
     /// Runs the command. `on_exit` may hear its status before this returns.
-    fn run(mut self, ui: &Ui, on_exit: &dyn Fn(&ExitStatus)) -> Finished {
+    fn run(mut self, ui: &Ui, registry: &Registry, on_exit: &dyn Fn(&ExitStatus)) -> Finished {
         let result = match ui {
-            Ui::Stream(output) => self.stream(output, on_exit),
+            Ui::Stream(output) => self.stream(output, registry, on_exit),
             Ui::Progress(view) => {
                 let bar = view.start(&self.line);
                 let started = Instant::now();
-                let result = self.capture();
+                let result = self.capture(registry);
                 view.finish(
                     &bar,
                     &self.line,
@@ -285,7 +289,7 @@ impl Job {
     }
 
     /// Sends both streams to the log, or discards them without one.
-    fn capture(&mut self) -> Result<ExitStatus, Error> {
+    fn capture(&mut self, registry: &Registry) -> Result<ExitStatus, Error> {
         let (stdout, stderr) = match self.create_log()? {
             Some(file) => {
                 let log_error = |source| Error::Log {
@@ -300,9 +304,14 @@ impl Job {
         self.command
             .stdin(Stdio::null())
             .stdout(stdout)
-            .stderr(stderr)
-            .spawn()
-            .and_then(|mut child| child.wait())
+            .stderr(stderr);
+        registry
+            .spawn(&mut self.command)
+            .and_then(|mut child| {
+                let status = child.wait();
+                registry.deregister(child.id());
+                status
+            })
             .map_err(|source| spawn_error(&self.command, source))
     }
 
@@ -312,6 +321,7 @@ impl Job {
     fn stream(
         &mut self,
         output: &Mutex<()>,
+        registry: &Registry,
         on_exit: &dyn Fn(&ExitStatus),
     ) -> Result<ExitStatus, Error> {
         let sink = Sink {
@@ -320,12 +330,12 @@ impl Job {
             log: self.create_log()?.map(Mutex::new),
         };
 
-        let mut child = self
-            .command
+        self.command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .stderr(Stdio::piped());
+        let mut child = registry
+            .spawn(&mut self.command)
             .map_err(|source| spawn_error(&self.command, source))?;
         let stdout = child.stdout.take().expect("stdout is piped");
         let stderr = child.stderr.take().expect("stderr is piped");
@@ -335,6 +345,7 @@ impl Job {
             scope.spawn(|| sink.pump(Stream::Stdout, stdout));
             scope.spawn(|| sink.pump(Stream::Stderr, stderr));
             let status = child.wait();
+            registry.deregister(child.id());
             if let Ok(status) = &status {
                 on_exit(status);
             }
@@ -464,19 +475,6 @@ fn read_tail(log: &Path) -> io::Result<Vec<String>> {
         .iter()
         .map(|line| (*line).to_owned())
         .collect())
-}
-
-/// Ctrl-C stops new commands from starting. Running commands share the
-/// terminal's process group, so they receive the interrupt themselves and vai
-/// waits for them. A second Ctrl-C exits at once.
-fn install_interrupt_handler(stop: &Stop) {
-    let stop = stop.clone();
-    // Without the handler, Ctrl-C keeps its default effect of ending vai at once.
-    let _ = ctrlc::set_handler(move || {
-        if stop.interrupt() {
-            std::process::exit(130);
-        }
-    });
 }
 
 /// Creates `<logs>/<UTC timestamp>/`, adding `-2`, `-3`, ... when a run in the

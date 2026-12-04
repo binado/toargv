@@ -15,12 +15,15 @@ categories = ["command-line-utilities", "config"]
 clap = { version = "4.5", features = ["derive", "env"] }
 indicatif = "0.18.6"
 console = { version = "0.16", default-features = false, features = ["std"] }
-ctrlc = "3.5.3"
+ctrlc = { version = "3.5.3", features = ["termination"] }
 globset = { version = "0.4.22", default-features = false }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 shlex = "2.0"
 thiserror = "2.0"
 toml = { version = "1.0", features = ["preserve_order"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3.20"
