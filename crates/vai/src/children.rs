@@ -113,19 +113,18 @@ enum Signal {
 
 #[cfg(unix)]
 fn signal_group(pid: u32, signal: Signal) {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
+    use nix::sys::signal::{Signal as Sig, killpg};
+    use nix::unistd::Pid;
+
+    let Ok(pid) = i32::try_from(pid) else {
         return;
     };
     let signal = match signal {
-        Signal::Term => libc::SIGTERM,
-        Signal::Kill => libc::SIGKILL,
+        Signal::Term => Sig::SIGTERM,
+        Signal::Kill => Sig::SIGKILL,
     };
-    // SAFETY: `kill` takes plain integers and touches no memory. The negated
-    // pid addresses the process group the child leads. A group that is already
-    // gone makes it fail with ESRCH, which needs no handling.
-    unsafe {
-        libc::kill(-pid, signal);
-    }
+    // A group that is already gone fails with ESRCH, which needs no handling.
+    let _ = killpg(Pid::from_raw(pid), signal);
 }
 
 #[cfg(not(unix))]

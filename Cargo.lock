@@ -633,7 +633,7 @@ dependencies = [
  "ctrlc",
  "globset",
  "indicatif",
- "libc",
+ "nix",
  "serde_json",
  "shlex",
  "tempfile",
