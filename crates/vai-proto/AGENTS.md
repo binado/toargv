@@ -19,8 +19,16 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
 - **`Handshake`**, **`PROTOCOL_VERSION`** — `check(client_version)` compares only the
   protocol, never the releases; `VersionMismatch` says to run `vai daemon restart`.
 - **`Request`** — internally tagged on `"type"`: `Submit`, `Status`, `Wait`,
-  `Cancel`, each a struct with private fields, a constructor, `with_*` builders and
+  `Cancel`, `Resubmit`, `Show`, `Logs` (`LogStream`, `LogRange::Tail|Offset`) and
+  `Shutdown`, each a struct with private fields, a constructor, `with_*` builders and
   accessors. `Wait`'s timeout travels as `timeout_ms`.
+- **`Response`** — internally tagged on `"type"`, struct variants. `Error` carries a
+  `RequestError` (`#[non_exhaustive]`, tagged on `"kind"`), whose messages the CLI
+  prints as they are.
+- **`JobRecord`** — the `meta.json` schema and what `show`, `ps` and `wait` return:
+  one type on disk and on the wire. Times are Unix milliseconds. `Process` holds the
+  pid (also the process-group id) and an opaque start time; `Exit` is
+  `{"code": N}` or `{"signal": N}`. It never holds the environment.
 - **`ParseError`** — every `FromStr` and `Argv` error.
 
 ## Conventions
