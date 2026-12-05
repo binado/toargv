@@ -17,6 +17,6 @@ mod watch;
 
 pub use paths::{Paths, PathsError};
 pub use schedule::{Start, schedule};
-pub use server::{Config, DaemonError, run, serve};
+pub use server::{Config, DaemonError, run, serve, signal_stop};
 pub use state::{Cancellation, End, Job, State, StateError};
 pub use store::{Scan, Store, StoreError};

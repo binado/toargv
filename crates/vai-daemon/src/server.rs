@@ -189,6 +189,7 @@ pub async fn run(paths: Paths, config: Config) -> Result<(), DaemonError> {
             store,
             watches: HashMap::new(),
             cancelling: BTreeSet::new(),
+            closing: false,
         }),
         wake: Notify::new(),
         stop,
@@ -212,6 +213,59 @@ pub async fn run(paths: Paths, config: Config) -> Result<(), DaemonError> {
     );
     let _ = std::fs::remove_file(&socket);
     result.map(|_| ())
+}
+
+/// Stops the daemon of `paths` with SIGTERM, whatever protocol it speaks,
+/// and waits up to `timeout` for it to release its lock. Its jobs keep
+/// running, as with any SIGTERM, and the next daemon recovers them. Returns
+/// whether a daemon was running.
+///
+/// # Errors
+///
+/// [`DaemonError::Io`] when the lock or its pid cannot be read, or the
+/// daemon is still there after `timeout`.
+pub fn signal_stop(paths: &Paths, timeout: Duration) -> Result<bool, DaemonError> {
+    let lock = paths.lock();
+    let io_error = |source: io::Error| DaemonError::Io {
+        path: lock.clone(),
+        source,
+    };
+    let holds_lock = || -> Result<bool, DaemonError> {
+        let file = match File::open(&lock) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(io_error(error)),
+        };
+        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+            Ok(_) => Ok(false),
+            Err((_, errno)) if errno == nix::errno::Errno::EWOULDBLOCK => Ok(true),
+            Err((_, errno)) => Err(io_error(errno.into())),
+        }
+    };
+    if !holds_lock()? {
+        return Ok(false);
+    }
+    let pid = std::fs::read_to_string(&lock)
+        .map_err(io_error)?
+        .trim()
+        .parse::<i32>()
+        .map_err(|error| io_error(io::Error::other(error)))?;
+    match nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(pid),
+        nix::sys::signal::Signal::SIGTERM,
+    ) {
+        Ok(()) => {}
+        Err(nix::errno::Errno::ESRCH) => return Ok(false),
+        Err(errno) => return Err(io_error(errno.into())),
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    while holds_lock()? {
+        if std::time::Instant::now() >= deadline {
+            return Err(io_error(io::Error::other("the daemon did not stop")));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(true)
 }
 
 /// Takes the daemon's lock for as long as it runs, and writes its pid in it.
@@ -273,6 +327,8 @@ struct Shared {
     store: Store,
     watches: HashMap<JobId, watch::Sender<JobState>>,
     cancelling: BTreeSet<JobId>,
+    /// Set by a shutdown: nothing starts any more.
+    closing: bool,
 }
 
 impl Shared {
@@ -562,6 +618,7 @@ impl Daemon {
             if !holding.is_empty() && !shutdown.is_forced() {
                 return Err(RequestError::StillRunning { ids: holding });
             }
+            shared.closing = true;
             let mut receivers = Vec::new();
             for id in holding {
                 shared.cancel(id, self.config.grace)?;
@@ -598,6 +655,9 @@ impl Daemon {
         let mut shared = self.lock();
         let mut children = Vec::new();
         let mut failed = false;
+        if shared.closing {
+            return (children, failed);
+        }
         for start in schedule(&mut shared.state) {
             let id = start.id();
             let job = shared.state.job(id).expect("started jobs exist");
@@ -621,7 +681,13 @@ impl Daemon {
     }
 
     async fn supervise(self: Arc<Self>, id: JobId, mut child: Child) {
+        let pgid = child.id();
         let status = child.wait().await;
+        // A cancelled job keeps its CPUs until its whole group is gone: the
+        // leader may exit on SIGTERM while a descendant waits for SIGKILL.
+        if let Some(pgid) = pgid.filter(|_| self.lock().cancelling.contains(&id)) {
+            process::until_group_gone(pgid).await;
+        }
         let (end, exit) = match status {
             Ok(status) if status.success() => (End::Succeeded, process::exit(status)),
             Ok(status) => (End::Failed, process::exit(status)),

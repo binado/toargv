@@ -33,7 +33,8 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
   log files; reads a process's start time (`/proc/<pid>/stat` on Linux, `libproc` on
   macOS); `alive`, `terminate` (SIGTERM, then SIGKILL after the grace).
 - **`watch`** (private) — waits for an orphan: the leader's exit on a blocking
-  thread (kqueue on macOS, pidfd + poll on Linux), then probes the group.
+  thread (kqueue on macOS, pidfd + poll on Linux, both with a short timeout so a
+  stopping runtime is not held up), then probes the group.
 - **`server`** — `serve`/`run` with `Config` (`cpus`, `detached`, and test knobs
   `with_grace`, `with_group_probe`). It takes the `flock` on `daemon.lock` (and
   writes its pid), restores the state, binds the socket, and runs the connection
@@ -41,8 +42,9 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
   (`State`, `Store`, a `watch::Sender<JobState>` per job, the ids being cancelled)
   sits in a `std::sync::Mutex`, locked once per request or scheduling pass and never
   across an `.await`. A `Notify` wakes the scheduler; each spawned job gets a task
-  that waits for its child, each orphan one that waits for its group. SIGTERM and
-  SIGINT stop the daemon and leave jobs running.
+  that waits for its child, each orphan one that waits for its group. A cancelled job keeps its CPUs until its whole group is gone, and a
+  shutdown stops scheduling before it cancels. SIGTERM and SIGINT stop the daemon
+  and leave jobs running; `signal_stop` does the same to a daemon of any protocol.
 
 ## Not yet
 

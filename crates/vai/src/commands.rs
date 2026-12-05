@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use vai_daemon::{Config, DaemonError, Paths, serve};
+use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
     Argv, Cancel, JobRecord, JobState, LogRange, LogStream, Logs, Request, Response, Resubmit,
     Show, Shutdown, Status, Submit, Target, Wait,
@@ -357,7 +357,14 @@ pub fn daemon(args: &jobs::Daemon) -> Result<Exit, Error> {
             Ok(Exit::Success)
         }
         Some(jobs::DaemonAction::Restart) => {
-            stop(&paths, false)?;
+            match stop(&paths, false) {
+                // The handshake fails before a request can be sent: stop the
+                // daemon with a signal, which leaves its jobs for the next one.
+                Err(Error::Version(_)) => {
+                    signal_stop(&paths, STOP_TIMEOUT)?;
+                }
+                result => result?,
+            }
             client::start(&paths, &cpus_argument())?;
             Client::await_start(&paths)?;
             Ok(Exit::Success)

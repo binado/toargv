@@ -311,6 +311,55 @@ async fn logs_are_read_by_tail_or_offset() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_job_holds_its_cpus_until_its_whole_group_is_gone() {
+    let daemon = start(1).await;
+    // The leader dies on SIGTERM; its child ignores it, and only SIGKILL after
+    // the grace ends it.
+    let script = r#"sh -c 'trap "" TERM; sleep 30' & sleep 30"#;
+    let id = daemon.submit(1, &["sh", "-c", script]).await;
+    let pid = loop {
+        if let Some(process) = daemon.show(id).await.process() {
+            break process.pid();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    daemon
+        .request(Request::Cancel(Cancel::new(vec![Target::Job(id)])))
+        .await;
+
+    let (jobs, timed_out) = daemon.wait(&[id], Some(Duration::from_millis(200))).await;
+    assert!(timed_out, "still running: {:?}", jobs[0].state());
+    assert!(group_exists(pid));
+
+    let (jobs, _) = daemon.wait(&[id], None).await;
+    assert_eq!(jobs[0].state(), JobState::Cancelled);
+    assert!(!group_exists(pid), "the stubborn child was killed");
+    daemon.shut_down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forced_shutdown_starts_nothing_while_it_waits() {
+    let daemon = start(2).await;
+    let marker = daemon.dir.path().join("started");
+    let stubborn = r#"sh -c 'trap "" TERM; sleep 30' & sleep 30"#;
+    let slow = daemon.submit(1, &["sh", "-c", stubborn]).await;
+    let quick = daemon.submit(1, &["sleep", "30"]).await;
+    let queued = daemon.submit(1, &["touch", marker.to_str().unwrap()]).await;
+    while daemon.show(quick).await.state() != JobState::Running
+        || daemon.show(slow).await.state() != JobState::Running
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let store = Store::open(daemon.paths.clone()).unwrap();
+    let _dir = daemon.shut_down().await;
+    assert!(!marker.exists(), "the queued job never started");
+    assert_eq!(store.read(queued).unwrap().state(), JobState::Queued);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn shutdown_is_refused_while_jobs_run_unless_forced() {
     let daemon = start(1).await;
     let id = daemon.submit(1, &["sleep", "30"]).await;

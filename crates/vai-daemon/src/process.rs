@@ -90,6 +90,13 @@ pub(crate) async fn terminate(pgid: u32, grace: Duration) {
     signal_group(pgid, Signal::SIGKILL);
 }
 
+/// Returns once no process of group `pgid` is left.
+pub(crate) async fn until_group_gone(pgid: u32) {
+    while group_exists(pgid) {
+        tokio::time::sleep(PROBE).await;
+    }
+}
+
 fn group(pgid: u32) -> Option<Pid> {
     // Group 0 and negative ids mean other groups to `killpg`.
     i32::try_from(pgid)
