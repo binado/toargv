@@ -27,6 +27,8 @@ fn main() {
         Ok(Exit::Failed(status)) => process::exit(exit_code(status)),
         Ok(Exit::Interrupted) => process::exit(INTERRUPTED),
         Ok(Exit::Code(code)) => process::exit(code),
+        // The reader of a pipeline ended early, as in `vai logs -f | head`.
+        Err(Error::WriteStdout(error)) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
         Err(error) => {
             style::error(error);
             process::exit(1);

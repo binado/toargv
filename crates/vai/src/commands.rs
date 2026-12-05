@@ -101,7 +101,7 @@ pub fn ps(args: &jobs::Ps) -> Result<Exit, Error> {
         );
         return Ok(Exit::Success);
     }
-    print_table(&jobs);
+    print_table(&jobs)?;
     let stale: Vec<_> = jobs
         .iter()
         .filter(|job| job.state() == JobState::Stale)
@@ -116,7 +116,7 @@ pub fn ps(args: &jobs::Ps) -> Result<Exit, Error> {
     Ok(Exit::Success)
 }
 
-fn print_table(jobs: &[JobRecord]) {
+fn print_table(jobs: &[JobRecord]) -> Result<(), Error> {
     let rows: Vec<[String; 5]> = jobs
         .iter()
         .map(|job| {
@@ -138,7 +138,7 @@ fn print_table(jobs: &[JobRecord]) {
     }
     let mut out = io::stdout().lock();
     for row in std::iter::once(&header).chain(&rows) {
-        let _ = writeln!(
+        writeln!(
             out,
             "{:>w0$}  {:<w1$}  {:>w2$}  {:<w3$}  {}",
             row[0],
@@ -150,8 +150,10 @@ fn print_table(jobs: &[JobRecord]) {
             w1 = widths[1],
             w2 = widths[2],
             w3 = widths[3],
-        );
+        )
+        .map_err(Error::WriteStdout)?;
     }
+    Ok(())
 }
 
 pub fn show(args: &jobs::Show) -> Result<Exit, Error> {
@@ -188,7 +190,7 @@ pub fn logs(args: &jobs::Logs) -> Result<Exit, Error> {
         .with_range(range);
     let mut offset = match client.request(&Request::Logs(request))? {
         Response::Logs { text, next_offset } => {
-            print!("{text}");
+            write_stdout(text.as_bytes())?;
             next_offset
         }
         other => return Err(unexpected(&other)),
@@ -236,10 +238,16 @@ fn copy_from(path: &std::path::Path, offset: u64) -> Result<u64, Error> {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)
         .map_err(|error| read_error(path, error))?;
-    let mut out = io::stdout().lock();
-    let _ = out.write_all(&bytes);
-    let _ = out.flush();
+    write_stdout(&bytes)?;
     Ok(offset + bytes.len() as u64)
+}
+
+/// Writes `bytes` to standard output, reporting a reader that went away.
+fn write_stdout(bytes: &[u8]) -> Result<(), Error> {
+    let mut out = io::stdout().lock();
+    out.write_all(bytes)
+        .and_then(|()| out.flush())
+        .map_err(Error::WriteStdout)
 }
 
 fn read_error(path: &std::path::Path, source: io::Error) -> Error {

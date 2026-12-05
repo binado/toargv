@@ -103,7 +103,7 @@ pub enum RequestError {
     },
 
     /// The daemon does not stop while jobs hold CPUs, unless forced.
-    #[error("jobs {} are still running: cancel them or use --force", list(ids))]
+    #[error("{} still running: cancel them or use --force", running(ids))]
     StillRunning {
         /// The jobs that hold CPUs.
         ids: Vec<JobId>,
@@ -122,6 +122,13 @@ fn list(ids: &[JobId]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn running(ids: &[JobId]) -> String {
+    match ids {
+        [id] => format!("job {id} is"),
+        _ => format!("jobs {} are", list(ids)),
+    }
 }
 
 impl From<RequestError> for Response {

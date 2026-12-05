@@ -22,6 +22,10 @@ pub enum Error {
         source: io::Error,
     },
 
+    /// Standard output could not be written.
+    #[error("failed to write standard output: {0}")]
+    WriteStdout(#[source] io::Error),
+
     /// A line of the command list is not a command.
     #[error(transparent)]
     Input(#[from] InputError),

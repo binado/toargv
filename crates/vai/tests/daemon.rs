@@ -170,6 +170,43 @@ fn listing_defaults_to_the_callers_session() {
 }
 
 #[test]
+fn following_logs_ends_when_the_reader_goes_away() {
+    let home = Home::new();
+    let id = home
+        .submit(&["--", "sh", "-c", "while :; do echo tick; sleep 0.05; done"])
+        .to_string();
+    home.until("output", || home.ok(&["logs", &id]).contains("tick"));
+
+    let mut follower = home
+        .command(&["logs", "--follow", &id])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut first = String::new();
+    BufReader::new(follower.stdout.take().unwrap())
+        .read_line(&mut first)
+        .unwrap();
+    assert_eq!(first, "tick\n");
+    // The pipe closes with the reader.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = follower.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            follower.kill().unwrap();
+            panic!("`logs --follow` kept running after its reader went away");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success());
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut follower.stderr.take().unwrap(), &mut stderr).unwrap();
+    assert_eq!(stderr, "", "a closed pipe is not an error");
+}
+
+#[test]
 fn a_failed_job_makes_wait_fail() {
     let home = Home::new();
     home.submit(&["--", "sh", "-c", "exit 3"]);
@@ -246,7 +283,7 @@ fn the_daemon_starts_on_demand_and_stops_on_request() {
     assert_failure(
         &home.vai(&["daemon", "stop"]),
         1,
-        "jobs 1 are still running: cancel them or use --force",
+        "job 1 is still running: cancel them or use --force",
     );
     home.ok(&["daemon", "stop", "--force"]);
     assert!(!socket.exists());

@@ -71,13 +71,19 @@ pub(crate) fn alive(process: &Process) -> bool {
 
 /// Whether any process of group `pgid` is left.
 pub(crate) fn group_exists(pgid: u32) -> bool {
-    group(pgid).is_some_and(|group| killpg(group, None).is_ok())
+    // EPERM means the group exists but is not ours to signal.
+    group(pgid)
+        .is_some_and(|group| matches!(killpg(group, None), Ok(()) | Err(nix::errno::Errno::EPERM)))
 }
 
-/// Sends `signal` to group `pgid`, ignoring a group that is already gone.
+/// Sends `signal` to group `pgid`. A group that is already gone is not an
+/// error; any other failure is logged.
 pub(crate) fn signal_group(pgid: u32, signal: Signal) {
     if let Some(group) = group(pgid) {
-        let _ = killpg(group, signal);
+        match killpg(group, signal) {
+            Ok(()) | Err(nix::errno::Errno::ESRCH) => {}
+            Err(error) => eprintln!("cannot send {signal} to process group {pgid}: {error}"),
+        }
     }
 }
 

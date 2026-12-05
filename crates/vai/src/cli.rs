@@ -312,7 +312,7 @@ pub mod jobs {
         },
         /// Stop and start the daemon.
         Restart,
-        /// Say whether the daemon runs, and its version.
+        /// Say whether the daemon runs, and how many jobs it holds.
         Status,
     }
 }
