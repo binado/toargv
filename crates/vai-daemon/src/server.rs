@@ -214,6 +214,7 @@ pub async fn run(paths: Paths, config: Config) -> Result<(), DaemonError> {
     result.map(|_| ())
 }
 
+/// Takes the daemon's lock for as long as it runs, and writes its pid in it.
 fn lock(path: &Path) -> Result<Flock<File>, DaemonError> {
     let file = OpenOptions::new()
         .create(true)
@@ -224,7 +225,7 @@ fn lock(path: &Path) -> Result<Flock<File>, DaemonError> {
             path: path.to_owned(),
             source,
         })?;
-    Flock::lock(file, FlockArg::LockExclusiveNonblock).map_err(|(_, errno)| {
+    let lock = Flock::lock(file, FlockArg::LockExclusiveNonblock).map_err(|(_, errno)| {
         if errno == nix::errno::Errno::EWOULDBLOCK {
             DaemonError::AlreadyRunning
         } else {
@@ -233,7 +234,15 @@ fn lock(path: &Path) -> Result<Flock<File>, DaemonError> {
                 source: errno.into(),
             }
         }
-    })
+    })?;
+    let mut file: &File = &lock;
+    file.set_len(0)
+        .and_then(|()| writeln!(file, "{}", std::process::id()))
+        .map_err(|source| DaemonError::Io {
+            path: path.to_owned(),
+            source,
+        })?;
+    Ok(lock)
 }
 
 /// Whether a wait is over for a job in `state`: it is final, or stale and
