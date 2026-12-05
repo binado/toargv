@@ -205,13 +205,29 @@ impl Store {
     }
 }
 
-/// Writes `bytes` to `path` through a `.partial` file and a rename.
+/// Writes `bytes` to `path` through a `.partial` file and a rename, and syncs
+/// the directory so the rename survives a crash. A failed write leaves no
+/// `.partial` behind.
 fn replace(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     let mut partial = path.as_os_str().to_owned();
     partial.push(".partial");
     let partial = PathBuf::from(partial);
-    let mut file = File::create(&partial).map_err(io_error(&partial))?;
-    file.write_all(bytes).map_err(io_error(&partial))?;
-    file.sync_all().map_err(io_error(&partial))?;
-    fs::rename(&partial, path).map_err(io_error(path))
+    let written = write_partial(&partial, bytes)
+        .and_then(|()| fs::rename(&partial, path).map_err(io_error(path)));
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
+        return written;
+    }
+    if let Some(parent) = path.parent() {
+        File::open(parent)
+            .and_then(|dir| dir.sync_all())
+            .map_err(io_error(parent))?;
+    }
+    Ok(())
+}
+
+fn write_partial(partial: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let mut file = File::create(partial).map_err(io_error(partial))?;
+    file.write_all(bytes).map_err(io_error(partial))?;
+    file.sync_all().map_err(io_error(partial))
 }

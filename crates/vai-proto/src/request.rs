@@ -10,6 +10,7 @@ use crate::{Argv, Target, Threads};
 /// What a client asks the daemon, one per line on the socket.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Request {
     /// Queue a job.
     Submit(Submit),

@@ -86,6 +86,7 @@ impl FromStr for JobId {
 /// A queued, paused or stale job can also be cancelled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum JobState {
     /// Waiting for CPUs.
     Queued,

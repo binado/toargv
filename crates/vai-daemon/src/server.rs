@@ -538,6 +538,9 @@ impl Daemon {
             Request::Cancel(cancel) => self.cancel(&cancel),
             Request::Resubmit(resubmit) => self.resubmit(&resubmit),
             Request::Shutdown(shutdown) => self.shutdown(&shutdown).await,
+            _ => Err(RequestError::BadRequest {
+                message: "this daemon does not know that request".to_owned(),
+            }),
         };
         result.unwrap_or_else(Response::from)
     }

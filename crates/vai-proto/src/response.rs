@@ -8,6 +8,7 @@ use crate::{JobId, JobRecord, JobState, Target};
 /// What the daemon answers to one request, one per line on the socket.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Response {
     /// The job was queued.
     Submitted {
