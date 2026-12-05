@@ -1,8 +1,9 @@
 //! The daemon process: a connection loop and a scheduler loop over one shared
-//! state, as `DESIGN.md` describes.
+//! state.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
+use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::Child;
 use tokio::sync::{Notify, watch};
+use tokio::task::JoinHandle;
 use vai_proto::{
     Cancel, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Process, Request,
     RequestError, Response, Resubmit, Show, Shutdown, Status, Submit, Target, Wait,
@@ -203,7 +205,7 @@ pub async fn run(paths: Paths, config: Config) -> Result<(), DaemonError> {
         .filter_map(|job| Some((job.record().id(), job.record().process()?)))
         .collect();
     for (id, process) in orphans {
-        tokio::spawn(daemon.clone().orphan(id, process));
+        daemon.spawn_job_task(id, "watcher", daemon.clone().orphan(id, process));
     }
 
     let result = tokio::try_join!(
@@ -332,19 +334,37 @@ struct Shared {
 }
 
 impl Shared {
-    /// Writes job `id`'s record and tells its waiters about its state.
-    fn changed(&mut self, id: JobId) {
-        let Some(job) = self.state.job(id) else {
+    /// Writes job `id`'s record.
+    fn persist(&self, id: JobId) -> Result<(), StoreError> {
+        match self.state.job(id) {
+            Some(job) => self.store.write(job.record()),
+            None => Ok(()),
+        }
+    }
+
+    /// Tells the waiters of job `id` its state.
+    fn notify(&mut self, id: JobId) {
+        let Some(state) = self.state.job(id).map(|job| job.state()) else {
             return;
         };
-        if let Err(error) = self.store.write(job.record()) {
-            eprintln!("vai: {error}");
-        }
-        let state = job.state();
         self.watches
             .entry(id)
             .or_insert_with(|| watch::channel(state).0)
             .send_replace(state);
+    }
+
+    /// Writes job `id`'s record and tells its waiters about its state. The
+    /// state in memory is the truth even when the record cannot be written;
+    /// say which record is behind.
+    fn changed(&mut self, id: JobId) {
+        if let Err(error) = self.persist(id) {
+            let state = self.state.job(id).map(|job| job.state());
+            eprintln!(
+                "vai: job {id} is now {}, but its record could not be written: {error}",
+                state.map_or("gone", JobState::as_str),
+            );
+        }
+        self.notify(id);
     }
 
     fn subscribe(&mut self, id: JobId) -> watch::Receiver<JobState> {
@@ -394,7 +414,10 @@ impl Shared {
             Cancellation::Signal(process) => {
                 self.cancelling.insert(id);
                 if let Some(process) = process {
-                    tokio::spawn(process::terminate(process.pid(), grace));
+                    spawn_watched(
+                        format!("the termination of job {id}"),
+                        process::terminate(process.pid(), grace),
+                    );
                 }
                 Ok(true)
             }
@@ -418,9 +441,42 @@ impl Shared {
 
 impl Daemon {
     fn lock(&self) -> MutexGuard<'_, Shared> {
-        self.shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.shared.lock().unwrap_or_else(|poisoned| {
+            eprintln!("vai: a task panicked while it held the daemon's state; going on with it");
+            self.shared.clear_poison();
+            poisoned.into_inner()
+        })
+    }
+
+    /// Runs `task`, which supervises job `id`. When it panics, the job could
+    /// otherwise hold its CPUs forever: end it as failed instead.
+    fn spawn_job_task(
+        self: &Arc<Self>,
+        id: JobId,
+        what: &str,
+        task: impl Future<Output = ()> + Send + 'static,
+    ) {
+        let daemon = self.clone();
+        let watched = spawn_watched(format!("the {what} of job {id}"), task);
+        tokio::spawn(async move {
+            if watched.await.unwrap_or(true) {
+                daemon.abandon(id);
+            }
+        });
+    }
+
+    /// Ends job `id` as failed if it still holds its reservation.
+    fn abandon(&self, id: JobId) {
+        let mut shared = self.lock();
+        if shared
+            .state
+            .job(id)
+            .is_some_and(|job| job.state().holds_reservation())
+        {
+            shared.end(id, End::Failed, None);
+        }
+        drop(shared);
+        self.wake.notify_one();
     }
 
     async fn stopped(&self) {
@@ -433,7 +489,7 @@ impl Daemon {
             tokio::select! {
                 accepted = listener.accept() => match accepted {
                     Ok((stream, _)) => {
-                        tokio::spawn(self.clone().client(stream));
+                        spawn_watched("a client connection".to_owned(), self.clone().client(stream));
                     }
                     Err(error) => eprintln!("vai: accepting a client: {error}"),
                 },
@@ -490,13 +546,19 @@ impl Daemon {
         let mut shared = self.lock();
         let id = shared.state.submit(submit, now_ms())?;
         let next = shared.state.next_id();
-        if let Err(error) = shared.store.set_next_id(next) {
-            let _ = shared.state.cancel(id, now_ms());
+        // Nothing is promised to the client, or visible to the scheduler,
+        // until the job is on disk.
+        let stored = shared
+            .store
+            .set_next_id(next)
+            .and_then(|()| shared.persist(id));
+        if let Err(error) = stored {
+            shared.state.withdraw(id);
             return Err(RequestError::Internal {
                 message: error.to_string(),
             });
         }
-        shared.changed(id);
+        shared.notify(id);
         drop(shared);
         self.wake.notify_one();
         Ok(Response::Submitted { id })
@@ -588,14 +650,10 @@ impl Daemon {
         } else {
             shared.resolve(resubmit.targets())?
         };
+        // Every job is checked before any is queued, so a refusal changes
+        // nothing.
         for id in &ids {
-            let state = shared
-                .state
-                .job(*id)
-                .map_or(JobState::Lost, |job| job.state());
-            if state != JobState::Stale {
-                return Err(RequestError::NotStale { id: *id, state });
-            }
+            shared.state.check_resubmit(*id)?;
         }
         for id in &ids {
             shared.state.resubmit(*id, resubmit.env().clone())?;
@@ -640,7 +698,7 @@ impl Daemon {
             }
             let (children, failed) = self.start_jobs();
             for (id, child) in children {
-                tokio::spawn(self.clone().supervise(id, child));
+                self.spawn_job_task(id, "supervisor", self.clone().supervise(id, child));
             }
             if failed {
                 self.wake.notify_one();
@@ -671,6 +729,7 @@ impl Daemon {
                     children.push((id, child));
                 }
                 Err(error) => {
+                    eprintln!("vai: job {id} failed to start: {error}");
                     note_spawn_failure(&shared.store.paths().stderr(id), &error);
                     shared.end(id, End::Failed, None);
                     failed = true;
@@ -720,6 +779,22 @@ impl Daemon {
         self.stop.send_replace(true);
         Ok(())
     }
+}
+
+/// Spawns `task`. The handle finishes with whether `task` panicked, which is
+/// also logged: a panic in a spawned task is otherwise lost.
+fn spawn_watched(
+    what: String,
+    task: impl Future<Output = ()> + Send + 'static,
+) -> JoinHandle<bool> {
+    let task = tokio::spawn(task);
+    tokio::spawn(async move {
+        let panicked = matches!(task.await, Err(error) if error.is_panic());
+        if panicked {
+            eprintln!("vai: {what} panicked");
+        }
+        panicked
+    })
 }
 
 async fn send(

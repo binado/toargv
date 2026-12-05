@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use thiserror::Error;
-use vai_proto::{Exit, JobId, JobRecord, JobState, Process, Submit, Target};
+use vai_proto::{Exit, JobId, JobRecord, JobState, Process, Submit, Target, TransitionError};
 
 /// What the daemon knows about its jobs and its CPU budget.
 ///
-/// The scheduler never starts a job that would take the reserved CPUs over the
-/// capacity. Only [`State::restore`] can exceed it, when jobs that outlived the
-/// daemon hold more than a smaller new budget; nothing starts until they end.
+/// [`State::restore`] can leave more CPUs reserved than the capacity, when jobs
+/// that outlived the daemon hold more than a smaller new budget; nothing starts
+/// until they end.
 #[derive(Debug)]
 pub struct State {
     capacity: NonZeroU32,
@@ -123,6 +123,14 @@ pub enum StateError {
         /// Its state.
         state: JobState,
     },
+
+    /// Every job id has been used.
+    #[error("every job id has been used")]
+    IdsExhausted,
+
+    /// A record refused the change.
+    #[error(transparent)]
+    Transition(#[from] TransitionError),
 }
 
 impl State {
@@ -159,27 +167,31 @@ impl State {
         for mut record in records {
             let id = record.id();
             let before = record.state();
-            match before {
+            let moved = match before {
                 JobState::Running | JobState::Orphaned => {
                     if record.process().is_some_and(|process| alive(&process)) {
-                        record.set_state(JobState::Orphaned);
-                        state.reserved += record.cpus().get();
+                        record.mark_orphaned()
                     } else {
-                        record.set_state(JobState::Lost);
-                        record.set_ended(now_ms, None);
+                        record.end(JobState::Lost, now_ms, None)
                     }
                 }
-                JobState::Queued | JobState::Paused => record.set_state(JobState::Stale),
-                _ => {}
-            }
+                JobState::Queued | JobState::Paused => record.mark_stale(),
+                _ => Ok(()),
+            };
+            moved.expect("the state of a restored record can make this move");
             if record.state() != before {
                 changed.push(id);
             }
             if id >= state.next_id {
-                state.next_id = id.next();
+                state.next_id = id.next().unwrap_or(id);
             }
             state.jobs.insert(id, Job { record, env: None });
         }
+        state.reserved = state
+            .jobs
+            .values()
+            .filter(|job| job.state().holds_reservation())
+            .fold(0, |sum, job| sum.saturating_add(job.cpus().get()));
         (state, changed)
     }
 
@@ -206,7 +218,7 @@ impl State {
     pub fn submit(&mut self, submit: &Submit, now_ms: u64) -> Result<JobId, StateError> {
         self.check_fits(submit.cpus())?;
         let id = self.next_id;
-        self.next_id = id.next();
+        self.next_id = id.next().ok_or(StateError::IdsExhausted)?;
         self.jobs.insert(
             id,
             Job {
@@ -267,7 +279,7 @@ impl State {
                 state: job.state(),
             });
         }
-        job.record.set_started(now_ms, process);
+        job.record.record_spawn(now_ms, process)?;
         Ok(())
     }
 
@@ -292,8 +304,7 @@ impl State {
                 state: job.state(),
             });
         }
-        job.record.set_state(end.into());
-        job.record.set_ended(now_ms, exit);
+        job.record.end(end.into(), now_ms, exit)?;
         job.env = None;
         self.reserved -= job.cpus().get();
         Ok(())
@@ -315,20 +326,20 @@ impl State {
         if state.holds_reservation() {
             return Ok(Cancellation::Signal(job.record.process()));
         }
-        job.record.set_state(JobState::Cancelled);
-        job.record.set_ended(now_ms, None);
+        job.record.end(JobState::Cancelled, now_ms, None)?;
         job.env = None;
         self.queued.remove(&id);
         Ok(Cancellation::Cancelled)
     }
 
-    /// Queues the stale job `id` again, to run with `env`.
+    /// Whether the stale job `id` can be queued again, which
+    /// [`State::resubmit`] does without failing.
     ///
     /// # Errors
     ///
     /// [`StateError::UnknownJob`], [`StateError::NotStale`], or
     /// [`StateError::TooLarge`] when the budget shrank below what it needs.
-    pub fn resubmit(&mut self, id: JobId, env: BTreeMap<String, String>) -> Result<(), StateError> {
+    pub fn check_resubmit(&self, id: JobId) -> Result<(), StateError> {
         let job = self.jobs.get(&id).ok_or(StateError::UnknownJob(id))?;
         if job.state() != JobState::Stale {
             return Err(StateError::NotStale {
@@ -336,12 +347,34 @@ impl State {
                 state: job.state(),
             });
         }
-        self.check_fits(job.cpus())?;
+        self.check_fits(job.cpus())
+    }
+
+    /// Queues the stale job `id` again, to run with `env`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`State::check_resubmit`].
+    pub fn resubmit(&mut self, id: JobId, env: BTreeMap<String, String>) -> Result<(), StateError> {
+        self.check_resubmit(id)?;
         let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
-        job.record.set_state(JobState::Queued);
+        job.record.requeue()?;
         job.env = Some(env);
         self.queued.insert(id);
         Ok(())
+    }
+
+    /// Forgets the queued job `id`, which was just submitted and could not be
+    /// stored. Its id is not reused.
+    pub(crate) fn withdraw(&mut self, id: JobId) {
+        if self
+            .jobs
+            .get(&id)
+            .is_some_and(|job| job.state() == JobState::Queued)
+        {
+            self.jobs.remove(&id);
+            self.queued.remove(&id);
+        }
     }
 
     fn check_fits(&self, cpus: NonZeroU32) -> Result<(), StateError> {
@@ -364,7 +397,7 @@ impl State {
     pub(crate) fn start(&mut self, id: JobId) {
         let job = self.jobs.get_mut(&id).expect("scheduled jobs exist");
         assert!(self.queued.remove(&id), "scheduled jobs are queued");
-        job.record.set_state(JobState::Running);
+        job.record.mark_running().expect("queued jobs can start");
         self.reserved += job.cpus().get();
         assert!(self.reserved <= self.capacity.get(), "scheduled jobs fit");
     }

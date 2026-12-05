@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use vai_daemon::{Paths, Store, StoreError};
-use vai_proto::{Argv, JobId, JobRecord, JobState, Submit};
+use vai_proto::{Argv, JobId, JobRecord, Submit};
 
 fn store() -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
@@ -33,7 +33,7 @@ fn a_record_is_written_atomically_and_read_back() {
     let (_dir, store) = store();
     let mut job = record(3);
     store.write(&job).unwrap();
-    job.set_state(JobState::Running);
+    job.mark_running().unwrap();
     store.write(&job).unwrap();
 
     assert_eq!(store.read(JobId::new(3)).unwrap(), job);

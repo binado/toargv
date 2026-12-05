@@ -44,8 +44,9 @@ pub(crate) fn spawn(
     let pid = child
         .id()
         .ok_or_else(|| io::Error::other("the child has no pid"))?;
-    // A command that exits at once may be gone before its start time is read.
-    let process = Process::new(pid, start_time(pid).unwrap_or(0));
+    // A command that exits at once may be gone before its start time is read:
+    // it is then recognized by its group alone.
+    let process = Process::new(pid, start_time(pid)).map_err(io::Error::other)?;
     Ok((child, process))
 }
 
@@ -58,10 +59,14 @@ pub(crate) fn exit(status: ExitStatus) -> Option<Exit> {
 }
 
 /// Whether `process` still runs as the job that recorded it: its group
-/// exists, and its leader, if still there, started when it was recorded.
+/// exists, and its leader started when it was recorded, unless either start
+/// time is unknown.
 pub(crate) fn alive(process: &Process) -> bool {
     group_exists(process.pid())
-        && start_time(process.pid()).is_none_or(|time| time == process.start_time())
+        && match (process.start_time(), start_time(process.pid())) {
+            (Some(recorded), Some(now)) => recorded == now,
+            _ => true,
+        }
 }
 
 /// Whether any process of group `pgid` is left.

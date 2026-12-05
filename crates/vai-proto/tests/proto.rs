@@ -51,7 +51,7 @@ fn job_ids_are_digits_only() {
             "{text:?}"
         );
     }
-    assert_eq!(JobId::new(7).next(), JobId::new(8));
+    assert_eq!(JobId::new(7).next(), Some(JobId::new(8)));
     assert_eq!(json!(JobId::new(7)), json!(7));
 }
 
@@ -305,10 +305,13 @@ fn a_record_starts_queued_with_what_was_submitted() {
 #[test]
 fn a_finished_record_keeps_its_process_and_exit() {
     let mut record = record();
-    record.set_state(JobState::Running);
-    record.set_started(2_000, Process::new(123, 99));
-    record.set_state(JobState::Failed);
-    record.set_ended(3_000, Some(Exit::Signal(15)));
+    record.mark_running().unwrap();
+    record
+        .record_spawn(2_000, Process::new(123, Some(99)).unwrap())
+        .unwrap();
+    record
+        .end(JobState::Failed, 3_000, Some(Exit::Signal(15)))
+        .unwrap();
 
     let value = serde_json::to_value(&record).unwrap();
     assert_eq!(value["process"], json!({"pid": 123, "start_time": 99}));
@@ -375,4 +378,76 @@ fn errors_travel_with_their_kind_and_say_what_is_wrong() {
     };
     assert_eq!(unknown.to_string(), "there is no job or sweep `grid`");
     response_round_trip(&unknown.into());
+}
+
+#[test]
+fn job_ids_start_at_one_and_never_overflow() {
+    assert!("0".parse::<JobId>().is_err());
+    assert!(serde_json::from_str::<JobId>("0").is_err());
+    assert_eq!(serde_json::from_str::<JobId>("7").unwrap(), JobId::new(7));
+    assert_eq!(JobId::new(u64::MAX).next(), None);
+}
+
+#[test]
+fn a_process_needs_a_pid_that_names_one_group() {
+    for pid in [0, u32::try_from(i32::MAX).unwrap() + 1, u32::MAX] {
+        assert_eq!(Process::new(pid, None), Err(ParseError::Process(pid)));
+        let text = format!(r#"{{"pid": {pid}}}"#);
+        assert!(serde_json::from_str::<Process>(&text).is_err(), "{text}");
+    }
+    let process: Process = serde_json::from_str(r#"{"pid": 5}"#).unwrap();
+    assert_eq!((process.pid(), process.start_time()), (5, None));
+    assert_eq!(serde_json::to_value(process).unwrap(), json!({"pid": 5}));
+}
+
+#[test]
+fn a_record_whose_fields_contradict_its_state_is_refused() {
+    let contradictions = [
+        json!({"state": "queued", "ended_ms": 2_000}),
+        json!({"state": "stale", "process": {"pid": 5}, "started_ms": 1_500}),
+        json!({"state": "running", "started_ms": 1_500}),
+        json!({"state": "succeeded"}),
+        json!({"state": "succeeded", "ended_ms": 2_000, "exit": {"signal": 9}}),
+        json!({"state": "lost", "ended_ms": 2_000, "exit": {"code": 1}}),
+    ];
+    for changes in contradictions {
+        let mut value = serde_json::to_value(record()).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(changes.as_object().unwrap().clone());
+        assert!(
+            serde_json::from_value::<JobRecord>(value).is_err(),
+            "{changes}"
+        );
+    }
+}
+
+#[test]
+fn a_record_moves_only_along_legal_transitions() {
+    let mut queued = record();
+    assert!(
+        queued
+            .end(JobState::Succeeded, 1, Some(Exit::Code(0)))
+            .is_err()
+    );
+    assert!(
+        queued
+            .record_spawn(1, Process::new(5, None).unwrap())
+            .is_err()
+    );
+    assert!(queued.requeue().is_err());
+    assert_eq!(queued, record(), "a refused transition changes nothing");
+
+    queued.mark_running().unwrap();
+    assert!(
+        queued
+            .end(JobState::Succeeded, 2, Some(Exit::Signal(9)))
+            .is_err(),
+        "a succeeded job exited with status 0"
+    );
+    assert!(queued.end(JobState::Lost, 2, Some(Exit::Code(0))).is_err());
+    assert!(queued.end(JobState::Running, 2, None).is_err());
+    queued.end(JobState::Cancelled, 2, None).unwrap();
+    assert!(queued.mark_running().is_err(), "a final job stays final");
 }

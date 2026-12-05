@@ -16,8 +16,9 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
   `Cancellation::Signal` for one that holds CPUs. `restore(capacity, records,
   next_id, now, alive)` rebuilds the state after a restart (running → orphaned or
   lost, queued/paused → stale) and returns the ids whose record changed;
-  `resubmit` queues a stale job again. Only `restore` can leave the reserved CPUs
-  above a shrunk capacity; `start` asserts that scheduling never does.
+  `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
+  that was just submitted and could not be stored. Only `restore` can leave the reserved
+  CPUs above a shrunk capacity; `start` asserts that scheduling never does.
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
   queued jobs. It decides with a local free-CPU count, then calls the crate-private
   `State::start` for each job it picked.
@@ -42,7 +43,8 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
   (`State`, `Store`, a `watch::Sender<JobState>` per job, the ids being cancelled)
   sits in a `std::sync::Mutex`, locked once per request or scheduling pass and never
   across an `.await`. A `Notify` wakes the scheduler; each spawned job gets a task
-  that waits for its child, each orphan one that waits for its group. A cancelled job keeps its CPUs until its whole group is gone, and a
+  that waits for its child, each orphan one that waits for its group; a panic in one
+  ends its job as failed (`spawn_job_task`). A cancelled job keeps its CPUs until its whole group is gone, and a
   shutdown stops scheduling before it cancels. SIGTERM and SIGINT stop the daemon
   and leave jobs running; `signal_stop` does the same to a daemon of any protocol.
 

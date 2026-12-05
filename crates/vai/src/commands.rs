@@ -357,14 +357,9 @@ pub fn daemon(args: &jobs::Daemon) -> Result<Exit, Error> {
             Ok(Exit::Success)
         }
         Some(jobs::DaemonAction::Restart) => {
-            match stop(&paths, false) {
-                // The handshake fails before a request can be sent: stop the
-                // daemon with a signal, which leaves its jobs for the next one.
-                Err(Error::Version(_)) => {
-                    signal_stop(&paths, STOP_TIMEOUT)?;
-                }
-                result => result?,
-            }
+            // A signal works whatever protocol the daemon speaks, and leaves
+            // its jobs running for the next daemon to recover.
+            signal_stop(&paths, STOP_TIMEOUT)?;
             client::start(&paths, &cpus_argument())?;
             Client::await_start(&paths)?;
             Ok(Exit::Success)

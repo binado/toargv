@@ -74,7 +74,7 @@ impl Daemon {
             .with_cpus(NonZeroU32::new(cpus).unwrap())
             .with_env(BTreeMap::from([(
                 "PATH".to_owned(),
-                "/bin:/usr/bin".to_owned(),
+                std::env::var("PATH").unwrap(),
             )]));
         match self.request(Request::Submit(submit)).await {
             Response::Submitted { id } => id,
@@ -110,6 +110,16 @@ impl Daemon {
         }
     }
 
+    async fn until_state(&self, id: JobId, state: JobState) {
+        for _ in 0..1000 {
+            if self.show(id).await.state() == state {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("job {id} never became {state}");
+    }
+
     /// Stops the daemon, returning its directory for a look after.
     async fn shut_down(self) -> tempfile::TempDir {
         let response = self
@@ -123,12 +133,28 @@ impl Daemon {
 }
 
 fn group_exists(pid: u32) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", "--", &format!("-{pid}")])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
+    let group = nix::unistd::Pid::from_raw(i32::try_from(pid).unwrap());
+    nix::sys::signal::killpg(group, None).is_ok()
+}
+
+/// Polls `done` until it holds, failing after ten seconds.
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..1000 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// A script whose leader dies on SIGTERM while a child ignores it, and that
+/// creates `ready` once the child does.
+fn stubborn(ready: &std::path::Path) -> String {
+    format!(
+        r#"sh -c 'trap "" TERM; touch {}; sleep 30' & sleep 30"#,
+        ready.display()
+    )
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -192,7 +218,7 @@ async fn jobs_share_the_cpu_budget() {
     let daemon = start(2).await;
     let first = daemon.submit(2, &["sleep", "0.5"]).await;
     let second = daemon.submit(2, &["true"]).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    daemon.until_state(first, JobState::Running).await;
 
     let Response::Jobs { jobs } = daemon.request(Request::Status(Status::all())).await else {
         panic!("no jobs");
@@ -247,15 +273,12 @@ async fn a_wait_returns_current_states_when_it_times_out() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_kills_the_whole_process_group() {
     let daemon = start(2).await;
-    let running = daemon.submit(1, &["sh", "-c", "sleep 30 & sleep 30"]).await;
+    let ready = daemon.dir.path().join("ready");
+    let script = format!("sleep 30 & touch {}; sleep 30", ready.display());
+    let running = daemon.submit(1, &["sh", "-c", &script]).await;
     let queued = daemon.submit(2, &["true"]).await;
-    let pid = loop {
-        if let Some(process) = daemon.show(running).await.process() {
-            break process.pid();
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    until("the background sleep", || ready.exists()).await;
+    let pid = daemon.show(running).await.process().unwrap().pid();
     assert!(group_exists(pid));
 
     let targets = vec![Target::Job(running), Target::Job(queued)];
@@ -276,7 +299,6 @@ async fn cancelling_kills_the_whole_process_group() {
         None,
         "a cancelled queued job never starts"
     );
-    tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!group_exists(pid), "the background sleep is gone too");
     daemon.shut_down().await;
 }
@@ -315,15 +337,11 @@ async fn a_cancelled_job_holds_its_cpus_until_its_whole_group_is_gone() {
     let daemon = start(1).await;
     // The leader dies on SIGTERM; its child ignores it, and only SIGKILL after
     // the grace ends it.
-    let script = r#"sh -c 'trap "" TERM; sleep 30' & sleep 30"#;
-    let id = daemon.submit(1, &["sh", "-c", script]).await;
-    let pid = loop {
-        if let Some(process) = daemon.show(id).await.process() {
-            break process.pid();
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let ready = daemon.dir.path().join("ready");
+    let script = stubborn(&ready);
+    let id = daemon.submit(1, &["sh", "-c", &script]).await;
+    until("the child to ignore SIGTERM", || ready.exists()).await;
+    let pid = daemon.show(id).await.process().unwrap().pid();
     daemon
         .request(Request::Cancel(Cancel::new(vec![Target::Job(id)])))
         .await;
@@ -342,16 +360,13 @@ async fn a_cancelled_job_holds_its_cpus_until_its_whole_group_is_gone() {
 async fn a_forced_shutdown_starts_nothing_while_it_waits() {
     let daemon = start(2).await;
     let marker = daemon.dir.path().join("started");
-    let stubborn = r#"sh -c 'trap "" TERM; sleep 30' & sleep 30"#;
-    let slow = daemon.submit(1, &["sh", "-c", stubborn]).await;
+    let ready = daemon.dir.path().join("ready");
+    let slow = daemon.submit(1, &["sh", "-c", &stubborn(&ready)]).await;
     let quick = daemon.submit(1, &["sleep", "30"]).await;
     let queued = daemon.submit(1, &["touch", marker.to_str().unwrap()]).await;
-    while daemon.show(quick).await.state() != JobState::Running
-        || daemon.show(slow).await.state() != JobState::Running
-    {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    daemon.until_state(slow, JobState::Running).await;
+    daemon.until_state(quick, JobState::Running).await;
+    until("the child to ignore SIGTERM", || ready.exists()).await;
 
     let store = Store::open(daemon.paths.clone()).unwrap();
     let _dir = daemon.shut_down().await;
@@ -363,9 +378,7 @@ async fn a_forced_shutdown_starts_nothing_while_it_waits() {
 async fn shutdown_is_refused_while_jobs_run_unless_forced() {
     let daemon = start(1).await;
     let id = daemon.submit(1, &["sleep", "30"]).await;
-    while daemon.show(id).await.state() != JobState::Running {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    daemon.until_state(id, JobState::Running).await;
 
     let response = daemon.request(Request::Shutdown(Shutdown::new())).await;
     assert_eq!(
@@ -403,8 +416,10 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     let argv = Argv::new(vec!["true".to_owned()]).unwrap();
     let submit = Submit::new(argv, "/".into()).with_cpus(NonZeroU32::new(2).unwrap());
     let mut orphan = JobRecord::queued(JobId::new(1), &submit, 0);
-    orphan.set_state(JobState::Running);
-    orphan.set_started(1, Process::new(pid, 12345));
+    orphan.mark_running().unwrap();
+    orphan
+        .record_spawn(1, Process::new(pid, Some(12345)).unwrap())
+        .unwrap();
     store.write(&orphan).unwrap();
     store
         .write(&JobRecord::queued(JobId::new(2), &submit, 0))
@@ -449,4 +464,95 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
         .into()
     );
     daemon.shut_down().await;
+}
+
+fn stale_job(store: &Store, id: u64, cpus: u32) {
+    let argv = Argv::new(vec!["true".to_owned()]).unwrap();
+    let submit = Submit::new(argv, "/".into()).with_cpus(NonZeroU32::new(cpus).unwrap());
+    let mut record = JobRecord::queued(JobId::new(id), &submit, 0);
+    record.mark_stale().unwrap();
+    store.write(&record).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ids_are_not_reused_when_the_stored_next_id_is_behind() {
+    let (dir, paths) = temp();
+    let store = Store::open(paths.clone()).unwrap();
+    for id in 1..=5 {
+        stale_job(&store, id, 1);
+    }
+    store.set_next_id(JobId::new(2)).unwrap();
+
+    let daemon = start_in(dir, paths, 1).await;
+
+    assert_eq!(daemon.submit(1, &["true"]).await, JobId::new(6));
+    daemon.shut_down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resubmit_that_cannot_queue_every_job_queues_none() {
+    let (dir, paths) = temp();
+    let store = Store::open(paths.clone()).unwrap();
+    stale_job(&store, 1, 1);
+    stale_job(&store, 2, 2);
+    store.set_next_id(JobId::new(3)).unwrap();
+    let daemon = start_in(dir, paths, 1).await;
+
+    let response = daemon
+        .request(Request::Resubmit(Resubmit::all_stale(BTreeMap::new())))
+        .await;
+
+    assert_eq!(
+        response,
+        RequestError::TooLarge {
+            cpus: NonZeroU32::new(2).unwrap(),
+            capacity: NonZeroU32::new(1).unwrap()
+        }
+        .into()
+    );
+    assert_eq!(daemon.show(JobId::new(1)).await.state(), JobState::Stale);
+    assert_eq!(
+        Store::open(daemon.paths.clone())
+            .unwrap()
+            .read(JobId::new(1))
+            .unwrap()
+            .state(),
+        JobState::Stale
+    );
+    daemon.shut_down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_submission_that_cannot_be_stored_is_refused_and_never_runs() {
+    let daemon = start(1).await;
+    // A directory where `next_id` goes: it cannot be replaced by a file.
+    std::fs::create_dir(daemon.paths.next_id()).unwrap();
+    let marker = daemon.dir.path().join("started");
+    let argv = Argv::new(vec![
+        "touch".to_owned(),
+        marker.to_str().unwrap().to_owned(),
+    ])
+    .unwrap();
+    let submit = Submit::new(argv, "/".into()).with_env(BTreeMap::from([(
+        "PATH".to_owned(),
+        std::env::var("PATH").unwrap(),
+    )]));
+
+    let response = daemon.request(Request::Submit(submit)).await;
+
+    assert!(
+        matches!(
+            response,
+            Response::Error {
+                error: RequestError::Internal { .. }
+            }
+        ),
+        "{response:?}"
+    );
+    let Response::Jobs { jobs } = daemon.request(Request::Status(Status::all())).await else {
+        panic!("no jobs");
+    };
+    assert!(jobs.is_empty(), "{jobs:?}");
+    let _dir = daemon.shut_down().await;
+    assert!(!marker.exists(), "the refused job never started");
 }

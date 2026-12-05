@@ -3,6 +3,7 @@ use std::num::NonZeroU32;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use serde_json::json;
 use vai_daemon::{Cancellation, End, State, StateError, schedule};
 use vai_proto::{Argv, Exit, JobId, JobRecord, JobState, Process, Submit, Target};
 
@@ -95,7 +96,9 @@ fn finishing_a_job_frees_its_cpus_for_the_next_pass() {
     let second = submit(&mut state, 2).unwrap();
     assert_eq!(started(&mut state), [1]);
 
-    state.finish(first, End::Succeeded, None, 0).unwrap();
+    state
+        .finish(first, End::Succeeded, Some(Exit::Code(0)), 0)
+        .unwrap();
 
     assert_eq!(job_state(&state, first), JobState::Succeeded);
     assert_eq!(state.free_cpus(), 4);
@@ -178,7 +181,7 @@ fn a_running_job_keeps_its_cpus_until_its_process_ends() {
     let mut state = state(4);
     let id = submit(&mut state, 4).unwrap();
     schedule(&mut state);
-    let process = Process::new(42, 7);
+    let process = process(42, 7);
     state.spawned(id, process, 3).unwrap();
     assert_eq!(state.job(id).unwrap().record().started_ms(), Some(3));
 
@@ -207,7 +210,7 @@ fn cancelling_or_spawning_an_unknown_job_is_an_error() {
     );
     let id = submit(&mut state, 1).unwrap();
     assert_eq!(
-        state.spawned(id, Process::new(1, 1), 0),
+        state.spawned(id, process(1, 1), 0),
         Err(StateError::NotRunning {
             id,
             state: JobState::Queued
@@ -226,9 +229,7 @@ fn listing_puts_stale_jobs_first_and_filters_by_session() {
         (3, "a", JobState::Queued),
     ] {
         let submit = request(1).with_session(session);
-        let mut record = JobRecord::queued(JobId::new(id), &submit, 0);
-        record.set_state(job_state);
-        records.push(record);
+        records.push(record_in(JobId::new(id), &submit, job_state, None));
     }
     let (state, _) = State::restore(cpus(4), records, JobId::new(1), 0, |_| true);
 
@@ -256,18 +257,13 @@ fn targets_resolve_to_known_jobs_only() {
 // Restoring after the daemon died
 
 fn record(id: u64, n: u32, job_state: JobState, process: Option<Process>) -> JobRecord {
-    let mut record = JobRecord::queued(JobId::new(id), &request(n), 0);
-    record.set_state(job_state);
-    if let Some(process) = process {
-        record.set_started(1, process);
-    }
-    record
+    record_in(JobId::new(id), &request(n), job_state, process)
 }
 
 #[test]
 fn restoring_orphans_live_jobs_loses_dead_ones_and_stales_queued_ones() {
-    let alive = Process::new(10, 1);
-    let dead = Process::new(11, 1);
+    let alive = process(10, 1);
+    let dead = process(11, 1);
     let records = [
         record(1, 3, JobState::Running, Some(alive)),
         record(2, 1, JobState::Running, Some(dead)),
@@ -303,7 +299,7 @@ fn restoring_orphans_live_jobs_loses_dead_ones_and_stales_queued_ones() {
 
 #[test]
 fn a_fresh_job_waits_for_an_orphan_and_starts_once_it_is_lost() {
-    let orphan = Process::new(10, 1);
+    let orphan = process(10, 1);
     let records = [record(1, 4, JobState::Running, Some(orphan))];
     let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     let fresh = submit(&mut state, 4).unwrap();
@@ -318,7 +314,7 @@ fn a_fresh_job_waits_for_an_orphan_and_starts_once_it_is_lost() {
 
 #[test]
 fn orphans_over_a_smaller_budget_block_everything_until_they_end() {
-    let records = [record(1, 8, JobState::Running, Some(Process::new(10, 1)))];
+    let records = [record(1, 8, JobState::Running, Some(process(10, 1)))];
     let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     assert_eq!(state.free_cpus(), 0);
     submit(&mut state, 1).unwrap();
@@ -359,4 +355,91 @@ fn a_stale_job_larger_than_a_shrunk_budget_cannot_be_resubmitted() {
             capacity: cpus(4)
         })
     );
+}
+
+fn process(pid: u32, start_time: u64) -> Process {
+    Process::new(pid, Some(start_time)).unwrap()
+}
+
+/// A record in any `job_state`, built as it would be read back from disk.
+fn record_in(
+    id: JobId,
+    submit: &Submit,
+    job_state: JobState,
+    process: Option<Process>,
+) -> JobRecord {
+    let mut value = serde_json::to_value(JobRecord::queued(id, submit, 0)).unwrap();
+    value["state"] = json!(job_state.as_str());
+    if let Some(process) = process {
+        value["started_ms"] = json!(1);
+        value["process"] = serde_json::to_value(process).unwrap();
+    }
+    if job_state.is_final() {
+        value["ended_ms"] = json!(2);
+    }
+    if job_state == JobState::Succeeded {
+        value["exit"] = json!({"code": 0});
+    }
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn a_running_record_without_a_process_is_lost() {
+    let records = [record(1, 2, JobState::Running, None)];
+
+    let (state, changed) = State::restore(cpus(4), records, JobId::new(2), 9, |_| true);
+
+    assert_eq!(job_state(&state, JobId::new(1)), JobState::Lost);
+    assert_eq!(changed, [JobId::new(1)]);
+    assert_eq!(state.free_cpus(), 4);
+}
+
+#[test]
+fn restoring_the_same_job_twice_reserves_its_cpus_once() {
+    let orphan = process(10, 1);
+    let records = [
+        record(1, 3, JobState::Running, Some(orphan)),
+        record(1, 3, JobState::Running, Some(orphan)),
+    ];
+
+    let (state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
+
+    assert_eq!(state.jobs().count(), 1);
+    assert_eq!(state.free_cpus(), 1);
+}
+
+#[test]
+fn ids_are_never_reused_even_when_the_stored_next_id_is_behind() {
+    let records = [5, 2].map(|id| record(id, 1, JobState::Succeeded, None));
+
+    let (mut state, _) = State::restore(cpus(4), records, JobId::new(1), 0, |_| true);
+
+    assert_eq!(submit(&mut state, 1), Ok(JobId::new(6)));
+}
+
+#[test]
+fn the_last_id_is_never_handed_out() {
+    let (mut state, _) = State::restore(cpus(4), [], JobId::new(u64::MAX), 0, |_| true);
+
+    assert_eq!(submit(&mut state, 1), Err(StateError::IdsExhausted));
+    assert_eq!(state.jobs().count(), 0);
+}
+
+#[test]
+fn resubmitting_is_refused_before_anything_changes_when_a_job_no_longer_fits() {
+    let records = [
+        record(1, 1, JobState::Stale, None),
+        record(2, 8, JobState::Stale, None),
+    ];
+    let (state, _) = State::restore(cpus(4), records, JobId::new(3), 0, |_| true);
+
+    assert_eq!(state.check_resubmit(JobId::new(1)), Ok(()));
+    assert_eq!(
+        state.check_resubmit(JobId::new(2)),
+        Err(StateError::TooLarge {
+            cpus: cpus(8),
+            capacity: cpus(4)
+        })
+    );
+    assert_eq!(job_state(&state, JobId::new(1)), JobState::Stale);
 }

@@ -288,7 +288,7 @@ fn a_daemon_of_another_protocol_is_refused_with_a_hint() {
     std::fs::remove_file(home.state().join("vai.sock")).unwrap();
 }
 
-/// DESIGN.md's M0 acceptance test: with a budget of 4, two sessions submit
+/// The M0 acceptance test: with a budget of 4, two sessions submit
 /// jobs that each need 4 CPUs while a third waits on them; the daemon is
 /// killed while one job holds the whole budget, and a fresh submit starts a
 /// new daemon.
@@ -367,4 +367,19 @@ fn m0_jobs_share_a_budget_and_survive_a_daemon_crash() {
     assert_eq!(home.ok(&["resubmit", "--stale"]), "2\n");
     assert_eq!(home.ok(&["wait", "2"]), "2 succeeded\n");
     assert_eq!(home.ok(&["logs", "2"]), "queued\n");
+}
+
+#[test]
+fn restarting_the_daemon_keeps_its_running_jobs() {
+    let home = Home::new();
+    let id = home.submit(&["--", "sleep", "30"]);
+    home.until("the job to run", || home.state_of(id) == "running");
+
+    home.ok(&["daemon", "restart"]);
+
+    assert_eq!(home.state_of(id), "orphaned", "the job outlived its daemon");
+    home.ok(&["cancel", &id.to_string()]);
+    home.until("the orphan to be cancelled", || {
+        home.state_of(id) == "cancelled"
+    });
 }

@@ -2,7 +2,7 @@
 
 `vai run` runs commands read as JSON Lines, one argv array per line, up to N at once, with each command's output grouped like GNU `parallel`.
 
-vai also runs a per-user daemon that queues jobs under a shared CPU budget, so several terminals or agent sessions can submit work without oversubscribing the machine. See [The daemon](#the-daemon) and [DESIGN.md](DESIGN.md).
+vai also runs a per-user daemon that queues jobs under a shared CPU budget, so several terminals or agent sessions can submit work without oversubscribing the machine. See [The daemon](#the-daemon).
 
 vai used to expand command templates over TOML and JSON files as well. That expander now lives in its own project, [axes](https://github.com/binado/axes), and writes the format vai reads.
 
@@ -79,7 +79,7 @@ vai daemon [--cpus N] [start | stop [--force] | restart | status]
 - A job runs `ARGV` directly, never through a shell, in the caller's current directory and with the caller's environment, both captured at submission. Environment variables that are not UTF-8 are left out, with a warning. Its standard input is `/dev/null`, and it leads its own process group.
 - Each job has a directory under the state directory, `$XDG_STATE_HOME/vai` or `~/.local/state/vai`: `jobs/<id>/meta.json` is its record (the same JSON `vai show` prints), and `stdout.log` and `stderr.log` receive its output directly. The environment is never written to disk. Nothing is deleted automatically.
 - Ids are integers counting from 1, never reused. A `TARGET` is a job id (`12`), a job of a sweep (`grid.3`) or a whole sweep (`grid`); sweeps are not implemented yet, so sweep targets are unknown.
-- Any of these subcommands starts the daemon in the background when none is running, with its messages in `daemon.log`. `vai daemon` runs it in the foreground instead; `start`, `stop`, `restart` and `status` control the background one. `stop` is refused while jobs run, unless `--force`, which cancels them first. A daemon of another protocol version is refused with a hint to run `vai daemon restart`, which stops it with SIGTERM (its jobs keep running and are recovered) and starts a new one.
+- Any of these subcommands starts the daemon in the background when none is running, with its messages in `daemon.log`. `vai daemon` runs it in the foreground instead; `start`, `stop`, `restart` and `status` control the background one. `stop` is refused while jobs run, unless `--force`, which cancels them first. A daemon of another protocol version is refused with a hint to run `vai daemon restart`, which always stops the daemon with SIGTERM (its jobs keep running and are recovered) and starts a new one.
 - `--session` defaults to `$VAI_SESSION`. Sessions are labels, not access control. `vai ps` lists the caller's session, or every job without a session or with `--all`.
 
 Job states: `queued`, `running`, then `succeeded` (exit 0), `failed` (another exit status, a signal, or the program could not start) or `cancelled`. `vai cancel` cancels a queued job at once; a running job's process group gets SIGTERM, then SIGKILL after 5 seconds, and its CPUs are released once it exits.
