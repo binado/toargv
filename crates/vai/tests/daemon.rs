@@ -287,3 +287,84 @@ fn a_daemon_of_another_protocol_is_refused_with_a_hint() {
     server.join().unwrap();
     std::fs::remove_file(home.state().join("vai.sock")).unwrap();
 }
+
+/// DESIGN.md's M0 acceptance test: with a budget of 4, two sessions submit
+/// jobs that each need 4 CPUs while a third waits on them; the daemon is
+/// killed while one job holds the whole budget, and a fresh submit starts a
+/// new daemon.
+#[test]
+fn m0_jobs_share_a_budget_and_survive_a_daemon_crash() {
+    let home = Home::new();
+    let counter = "i=0; while [ $i -lt 20 ]; do echo $i; i=$((i+1)); sleep 0.1; done";
+    let mut first = home.command(&["submit", "--cpus", "4", "--", "sh", "-c", counter]);
+    first.env("VAI_SESSION", "a");
+    assert!(first.output().unwrap().status.success());
+    let mut second = home.command(&["submit", "--cpus", "4", "--", "echo", "queued"]);
+    second.env("VAI_SESSION", "b");
+    assert!(second.output().unwrap().status.success());
+    let waiter = home
+        .command(&["wait", "1", "2", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let log = home.state().join("jobs/1/stdout.log");
+    let log_size = || std::fs::metadata(&log).map_or(0, |meta| meta.len());
+    home.until("job 1 to print", || log_size() > 0);
+    assert_eq!(home.state_of(2), "queued", "one job holds the whole budget");
+
+    let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
+    let killed = Command::new("kill")
+        .args(["-KILL", lock.trim()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let size_at_crash = log_size();
+
+    // The next client starts a new daemon.
+    let fresh = home.submit(&["--cpus", "4", "--", "echo", "fresh"]);
+    assert_eq!(fresh, 3);
+    assert_eq!(home.state_of(1), "orphaned");
+    assert_eq!(home.state_of(2), "stale");
+    assert_eq!(home.state_of(3), "queued", "the orphan keeps its CPUs");
+
+    let listed = home.json(&["ps", "--json", "--all"]);
+    let order: Vec<_> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|job| job["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(order, [2, 1, 3], "stale jobs are listed first");
+    let ps = home.vai(&["ps", "--all"]);
+    let hint = String::from_utf8_lossy(&ps.stderr);
+    assert!(hint.contains("`vai resubmit 2`"), "{hint}");
+
+    home.until("the orphan's log to grow", || log_size() > size_at_crash);
+
+    assert_eq!(home.ok(&["wait", "3"]), "3 succeeded\n");
+    let orphan = home.json(&["show", "1"]);
+    let started = home.json(&["show", "3"]);
+    assert_eq!(orphan["state"], "lost");
+    assert_eq!(orphan.get("exit"), None, "a lost job's exit is unknown");
+    assert!(started["started_ms"].as_u64() >= orphan["ended_ms"].as_u64());
+
+    let waited = waiter.wait_with_output().unwrap();
+    assert_eq!(waited.status.code(), Some(1), "not every job succeeded");
+    let waited: Value = serde_json::from_slice(&waited.stdout).unwrap();
+    assert_eq!(waited["timed_out"], false);
+    assert_eq!(waited["jobs"][0]["state"], "lost");
+    assert_eq!(waited["jobs"][1]["state"], "stale");
+
+    let expected: String = (0..20).map(|i| format!("{i}\n")).collect();
+    assert_eq!(
+        home.ok(&["logs", "1"]),
+        expected,
+        "output from before and after the crash"
+    );
+
+    assert_eq!(home.ok(&["resubmit", "--stale"]), "2\n");
+    assert_eq!(home.ok(&["wait", "2"]), "2 succeeded\n");
+    assert_eq!(home.ok(&["logs", "2"]), "queued\n");
+}
